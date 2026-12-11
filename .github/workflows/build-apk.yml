@@ -29,6 +29,16 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;28.2.13676358'
           log-accepted-android-sdk-licenses: false
+      - name: Install Android CMake
+        run: |
+          for attempt in 1 2 3; do
+            if sdkmanager --sdk_root="$ANDROID_HOME" --install 'cmake;3.22.1' &&
+              "$ANDROID_HOME/cmake/3.22.1/bin/cmake" --version; then
+              exit 0
+            fi
+            sleep "$((attempt * 5))"
+          done
+          exit 1
       - name: Select the build JDK for Flutter
         run: flutter config --jdk-dir="$JAVA_HOME"
       - run: flutter pub get --enforce-lockfile
