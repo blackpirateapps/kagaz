@@ -31,7 +31,7 @@ Apply the database migrations, including `0002_account_passwords.sql`, and run `
 
 ## Android app and passkeys
 
-Install the signed APK for your emulator or device architecture from the GitHub Actions workflow below. Use the vault domain you configured as the workflow's `KAGAZ_API_ORIGIN` repository variable.
+Install the signed APK for your emulator or device architecture from the GitHub Actions workflow below. Use the vault domain you configured as the workflow's `KAGAZ_API_ORIGIN` repository secret or variable.
 
 Configure the Worker `RP_ID` to the exact HTTPS host, and add each authorized APK signing certificate to Digital Asset Links. Install the APK signed by one of those certificates. For a Play-distributed app use the app-signing certificate from Play, which can differ from the upload key. The Android package is `app.blackpirate.kagaz`.
 
@@ -58,9 +58,9 @@ Add these repository secrets under **Settings → Secrets and variables → Acti
 | `KAGAZ_KEY_ALIAS` | Alias of the release signing key inside the keystore |
 | `KAGAZ_KEY_PASSWORD` | Password for that signing key |
 
-In the **Variables** tab, add repository variable `KAGAZ_API_ORIGIN` with the HTTPS vault origin, for example `https://vault.example.com`. Use just the origin. The app contains this value, so it is public configuration.
+Set `KAGAZ_API_ORIGIN` as a repository secret or variable with the HTTPS vault origin, for example `https://vault.example.com`. Use just the origin. The app contains this value, so it is public configuration.
 
-Run **Actions → Build signed Android APKs → Run workflow** on a trusted branch. It builds signed release APKs and checks each signature. Download the resulting `kagaz-arm64-v8a` artifact for most modern Android devices, `kagaz-armeabi-v7a` for 32-bit ARM devices, or `kagaz-x86_64` for x86-64 emulators and devices. Keep the same release signing key for app updates and authorize its certificate on the intended passkey domain. Keep the original keystore and a secure backup outside version control.
+The **Build signed Android APKs** workflow runs on pushes to `main`. To run it manually, use **Actions → Build signed Android APKs → Run workflow** on a trusted branch. Each run builds signed release APKs and checks their signatures. Download the resulting `kagaz-arm64-v8a` artifact for most modern Android devices, `kagaz-armeabi-v7a` for 32-bit ARM devices, or `kagaz-x86_64` for x86-64 emulators and devices. Keep the same release signing key for app updates and authorize its certificate on the intended passkey domain. Keep the original keystore and a secure backup outside version control.
 
 ## iOS port
 

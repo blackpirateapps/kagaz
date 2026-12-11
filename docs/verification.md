@@ -7,7 +7,7 @@ cd apps/mobile
 flutter test
 ```
 
-GitHub Actions runs Flutter analysis and tests in **Test Kagaz**. The separate **Build signed Android APKs** workflow builds the three release APKs on demand. See [signing setup](setup.md#signed-apks-in-github-actions).
+GitHub Actions runs Flutter analysis and tests in **Test Kagaz**. The separate **Build signed Android APKs** workflow builds the three release APKs on pushes to `main` and on demand. See [signing setup](setup.md#signed-apks-in-github-actions).
 
 Run the Worker checks from `services/api`. Put the pinned `sqld` executable on PATH, or set `KAGAZ_SQLD` to its absolute path.
 

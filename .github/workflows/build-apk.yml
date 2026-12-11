@@ -1,6 +1,8 @@
 name: Build signed Android APKs
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -23,7 +25,10 @@ jobs:
           flutter-version: '3.50.3'
           channel: stable
           cache: true
-      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;28.2.13676358'
+          log-accepted-android-sdk-licenses: false
       - run: flutter pub get --enforce-lockfile
       - name: Decode release keystore
         env:
@@ -39,13 +44,13 @@ jobs:
           KAGAZ_KEYSTORE_PASSWORD: ${{ secrets.KAGAZ_KEYSTORE_PASSWORD }}
           KAGAZ_KEY_ALIAS: ${{ secrets.KAGAZ_KEY_ALIAS }}
           KAGAZ_KEY_PASSWORD: ${{ secrets.KAGAZ_KEY_PASSWORD }}
-          KAGAZ_API_ORIGIN: ${{ vars.KAGAZ_API_ORIGIN }}
+          KAGAZ_API_ORIGIN: ${{ secrets.KAGAZ_API_ORIGIN || vars.KAGAZ_API_ORIGIN }}
         run: |
           : "${KAGAZ_KEYSTORE_PASSWORD:?Add the KAGAZ_KEYSTORE_PASSWORD repository secret}"
           : "${KAGAZ_KEY_ALIAS:?Add the KAGAZ_KEY_ALIAS repository secret}"
           : "${KAGAZ_KEY_PASSWORD:?Add the KAGAZ_KEY_PASSWORD repository secret}"
           if [[ ! "$KAGAZ_API_ORIGIN" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$ ]]; then
-            echo "::error::Set the KAGAZ_API_ORIGIN repository variable to the HTTPS vault origin."
+            echo "::error::Set KAGAZ_API_ORIGIN as a repository secret or variable with the HTTPS vault origin."
             exit 1
           fi
           flutter build apk --release --no-pub --split-per-abi \
