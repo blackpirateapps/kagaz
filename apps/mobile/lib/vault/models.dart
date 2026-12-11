@@ -15,28 +15,36 @@ enum RecordStyle { aadhaar, pan, form, signature, blank }
 enum FieldKind {
   text('Text'),
   date('Date'),
-  masked('Masked text');
+  masked('Masked Text');
 
   const FieldKind(this.label);
   final String label;
 }
 
 class VaultField {
-  const VaultField(this.label, this.value, [this.kind = FieldKind.text]);
+  const VaultField(
+    this.label,
+    this.value, [
+    this.kind = FieldKind.text,
+    this.id,
+  ]);
   final String label;
   final String value;
   final FieldKind kind;
+  final String? id;
 
   Map<String, Object> toJson() => {
     'label': label,
     'value': value,
     'kind': kind.name,
+    'id': ?id,
   };
 
   factory VaultField.fromJson(Map<String, dynamic> json) => VaultField(
     json['label'] as String,
     json['value'] as String,
     FieldKind.values.byName(json['kind'] as String),
+    json['id'] as String?,
   );
 }
 

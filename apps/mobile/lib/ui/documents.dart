@@ -7,14 +7,7 @@ import 'package:pdfrx/pdfrx.dart';
 import '../vault/driver.dart';
 import '../vault/models.dart';
 import 'design.dart';
-
-(IconData, TileTone) recordIcon(RecordStyle style) => switch (style) {
-  RecordStyle.aadhaar => (CupertinoIcons.person_crop_rectangle, TileTone.blue),
-  RecordStyle.pan => (CupertinoIcons.person_crop_rectangle, TileTone.violet),
-  RecordStyle.form => (CupertinoIcons.doc_text, TileTone.orange),
-  RecordStyle.signature => (CupertinoIcons.signature, TileTone.green),
-  RecordStyle.blank => (CupertinoIcons.doc, TileTone.blue),
-};
+import 'document_editor.dart';
 
 IconTile fileIcon(FileKind kind, {bool selection = false}) => IconTile(
   kind == FileKind.pdf ? CupertinoIcons.doc_text : CupertinoIcons.photo,
@@ -49,7 +42,7 @@ class _VaultListState extends State<VaultList> {
 
   Future<void> add() async {
     final id = await Navigator.of(context).push<String>(
-      CupertinoPageRoute(builder: (_) => DocumentEditor(driver: widget.driver)),
+      CupertinoPageRoute(builder: (_) => _DocumentForm(driver: widget.driver)),
     );
     if (mounted && id != null) details(id);
   }
@@ -343,6 +336,23 @@ class _DocumentDetailsState extends State<DocumentDetails>
     );
   }
 
+  Future<void> deleteDocument(VaultDocument doc) async {
+    hideFields();
+    final remove = await confirm(
+      context,
+      'Delete document?',
+      'This also removes every attachment in this document.',
+      'Delete',
+    );
+    if (!remove || !mounted) return;
+    await act(() async {
+      await driver.deleteDocument(doc.id);
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.pop(context);
+      }
+    });
+  }
+
   Future<void> openAttachment(VaultDocument doc, Attachment attachment) async {
     hideFields();
     await act(() async {
@@ -366,7 +376,7 @@ class _DocumentDetailsState extends State<DocumentDetails>
     final items = doc.attachments.toList();
     final result = await showCupertinoModalPopup<List<String>>(
       context: context,
-      builder: (context) => _Sheet(
+      builder: (context) => VaultSheet(
         title: 'Reorder Attachments',
         action: CupertinoButton(
           padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -453,17 +463,17 @@ class _DocumentDetailsState extends State<DocumentDetails>
               ? null
               : CupertinoButton(
                   padding: EdgeInsets.zero,
-                  onPressed: () async {
-                    hideFields();
-                    final result = await Navigator.of(context).push<String>(
-                      CupertinoPageRoute(
-                        builder: (_) =>
-                            DocumentEditor(driver: driver, document: doc),
-                      ),
-                    );
-                    if (result == 'deleted' && context.mounted)
-                      Navigator.pop(context);
-                  },
+                  onPressed: _working
+                      ? null
+                      : () async {
+                          hideFields();
+                          await Navigator.of(context).push<void>(
+                            CupertinoPageRoute(
+                              builder: (_) =>
+                                  DocumentEditor(driver: driver, document: doc),
+                            ),
+                          );
+                        },
                   child: const Text('Edit'),
                 ),
         ),
@@ -580,6 +590,30 @@ class _DocumentDetailsState extends State<DocumentDetails>
                             ),
                       ],
                     ),
+                    const SizedBox(height: 16),
+                    CupertinoButton(
+                      onPressed: _working
+                          ? null
+                          : () {
+                              hideFields();
+                              Navigator.of(context).push<String>(
+                                CupertinoPageRoute(
+                                  builder: (_) => _DocumentForm(
+                                    driver: driver,
+                                    document: doc,
+                                  ),
+                                ),
+                              );
+                            },
+                      child: const Text('Edit Properties'),
+                    ),
+                    CupertinoButton(
+                      onPressed: _working ? null : () => deleteDocument(doc),
+                      child: Text(
+                        'Delete Document',
+                        style: TextStyle(color: p.danger),
+                      ),
+                    ),
                   ],
                 ),
         ),
@@ -680,104 +714,6 @@ class _FieldRow extends StatelessWidget {
   }
 }
 
-class _Sheet extends StatelessWidget {
-  const _Sheet({
-    required this.title,
-    required this.action,
-    required this.body,
-    this.onCancel,
-  });
-  final String title;
-  final Widget action, body;
-  final VoidCallback? onCancel;
-  @override
-  Widget build(BuildContext context) {
-    final p = Palette(context);
-    final titleWidget = Semantics(
-      header: true,
-      child: Text(
-        title,
-        textAlign: TextAlign.center,
-        style: TextStyle(
-          fontSize: 18,
-          fontWeight: FontWeight.w700,
-          color: p.label,
-          letterSpacing: -.4,
-        ),
-      ),
-    );
-    final cancel = CupertinoButton(
-      padding: const EdgeInsets.symmetric(horizontal: 14),
-      onPressed: onCancel ?? () => Navigator.pop(context),
-      child: const Text('Cancel'),
-    );
-    final largeText = MediaQuery.textScalerOf(context).scale(18) > 24;
-    return AnimatedPadding(
-      duration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : const Duration(milliseconds: 180),
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: LayoutBuilder(
-        builder: (context, constraints) => Container(
-          width: double.infinity,
-          height: constraints.maxHeight.clamp(
-            0,
-            MediaQuery.sizeOf(context).height * (largeText ? .72 : .49),
-          ),
-          decoration: BoxDecoration(
-            color: p.surface,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(19)),
-          ),
-          child: SafeArea(
-            top: false,
-            child: ListView(
-              padding: EdgeInsets.zero,
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.manual,
-              children: [
-                const SizedBox(height: 8),
-                Center(
-                  child: Container(
-                    width: 37,
-                    height: 5,
-                    decoration: BoxDecoration(
-                      color: p.chevron,
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                  ),
-                ),
-                if (largeText) ...[
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-                    child: titleWidget,
-                  ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Flexible(child: cancel),
-                      Flexible(child: action),
-                    ],
-                  ),
-                ] else
-                  Row(
-                    children: [
-                      cancel,
-                      Expanded(child: titleWidget),
-                      action,
-                    ],
-                  ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                  child: body,
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class AddAttachment extends StatefulWidget {
   const AddAttachment({
     super.key,
@@ -861,7 +797,7 @@ class _AddAttachmentState extends State<AddAttachment> {
   Widget build(BuildContext context) {
     final p = Palette(context);
     final selection = _selected;
-    return _Sheet(
+    return VaultSheet(
       title: 'Add Attachment',
       onCancel: () {
         _control?.cancel();
@@ -947,13 +883,13 @@ class _AddAttachmentState extends State<AddAttachment> {
   }
 }
 
-class DocumentEditor extends StatefulWidget {
-  const DocumentEditor({super.key, required this.driver, this.document});
+class _DocumentForm extends StatefulWidget {
+  const _DocumentForm({required this.driver, this.document});
   final VaultDriver driver;
   final VaultDocument? document;
 
   @override
-  State<DocumentEditor> createState() => _DocumentEditorState();
+  State<_DocumentForm> createState() => _DocumentFormState();
 }
 
 class _FieldInput {
@@ -969,7 +905,7 @@ class _FieldInput {
   }
 }
 
-class _DocumentEditorState extends State<DocumentEditor> {
+class _DocumentFormState extends State<_DocumentForm> {
   static const templates = <RecordStyle, (String, Category, List<VaultField>)>{
     RecordStyle.blank: ('Blank', Category.other, []),
     RecordStyle.aadhaar: (
@@ -1015,17 +951,18 @@ class _DocumentEditorState extends State<DocumentEditor> {
   String? _error;
   bool _busy = false, _conflict = false;
 
+  bool get _creating => widget.document == null;
+
   @override
   void initState() {
     super.initState();
-    final doc = widget.document;
-    _version = doc;
-    _title = TextEditingController(text: doc?.title);
-    _tags = TextEditingController(text: doc?.tags.join(', '));
-    _notes = TextEditingController(text: doc?.notes);
-    _fields = (doc?.fields ?? []).map(_FieldInput.new).toList();
-    _style = doc?.style ?? RecordStyle.blank;
-    _category = doc?.category ?? Category.other;
+    _title = TextEditingController();
+    _version = widget.document;
+    _tags = TextEditingController(text: _version?.tags.join(', '));
+    _notes = TextEditingController(text: _version?.notes);
+    _fields = [];
+    _style = RecordStyle.blank;
+    _category = _version?.category ?? Category.other;
   }
 
   @override
@@ -1080,20 +1017,10 @@ class _DocumentEditorState extends State<DocumentEditor> {
     });
   }
 
-  Future<void> persist({bool deleting = false}) async {
-    if (_busy) return;
-    final original = _version;
-    if (deleting &&
-        (original == null ||
-            !await confirm(
-              context,
-              'Delete document?',
-              'This also removes every attachment in this document.',
-              'Delete',
-            )))
-      return;
-    if (!mounted) return;
-    if (!deleting &&
+  Future<void> persist() async {
+    if (_busy || _conflict) return;
+    final doc = _version;
+    if (_creating &&
         (_title.text.trim().isEmpty ||
             _fields.any((f) => f.label.text.trim().isEmpty))) {
       setState(
@@ -1106,27 +1033,26 @@ class _DocumentEditorState extends State<DocumentEditor> {
       _error = null;
     });
     try {
-      if (deleting) {
-        await widget.driver.deleteDocument(original!.id);
-        if (mounted) Navigator.pop(context, 'deleted');
-        return;
-      }
-      final existing = widget.driver.documents.map((doc) => doc.id).toSet();
+      final existing = _creating
+          ? widget.driver.documents.map((doc) => doc.id).toSet()
+          : const <String>{};
       await widget.driver.save(
         VaultDocument(
-          id: original?.id ?? '',
-          title: _title.text.trim(),
+          id: doc?.id ?? '',
+          title: doc?.title ?? _title.text.trim(),
           category: _category,
-          style: _style,
-          fields: _fields
-              .map(
-                (field) => VaultField(
-                  field.label.text.trim(),
-                  field.value.text,
-                  field.kind,
-                ),
-              )
-              .toList(),
+          style: doc?.style ?? _style,
+          fields:
+              doc?.fields ??
+              _fields
+                  .map(
+                    (field) => VaultField(
+                      field.label.text.trim(),
+                      field.value.text,
+                      field.kind,
+                    ),
+                  )
+                  .toList(),
           tags: _tags.text
               .split(',')
               .map((tag) => tag.trim())
@@ -1134,50 +1060,58 @@ class _DocumentEditorState extends State<DocumentEditor> {
               .toSet()
               .toList(),
           notes: _notes.text,
-          order: original?.order ?? [],
-          revision: original?.revision ?? 0,
+          attachments: doc?.attachments ?? [],
+          order: doc?.order ?? [],
+          revision: doc?.revision ?? 0,
         ),
       );
-      if (mounted)
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
         Navigator.pop(
           context,
-          original?.id ??
+          doc?.id ??
               widget.driver.documents
                   .firstWhere((doc) => !existing.contains(doc.id))
                   .id,
         );
+      }
     } on VaultException catch (error) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           _error = error.message;
-          _conflict = error.code == 'revision_conflict';
+          _conflict = error.code == 'revision_conflict' && !_creating;
         });
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> compareLatest() async {
+  Future<void> reviewProperties() async {
+    if (_busy) return;
+    setState(() => _busy = true);
     try {
       await widget.driver.refresh();
-      if (!mounted) return;
+      if (!mounted || widget.driver.stage != VaultStage.open) return;
       final latest = widget.driver.documents
-          .where((d) => d.id == _version?.id)
+          .where((doc) => doc.id == _version?.id)
           .firstOrNull;
       if (latest == null) {
         setState(() => _error = 'This document was removed on another device.');
         return;
       }
-      final overwrite = await confirm(
+      setState(() => _busy = false);
+      final keep = await confirm(
         context,
-        'Latest version: ${latest.title}',
+        'Latest properties',
         [
-          for (final field in latest.fields)
-            '${field.label}: ${field.kind == FieldKind.masked ? 'Hidden' : field.value}',
-        ].join('\n'),
+          latest.category.label,
+          latest.tags.join(', '),
+          latest.notes,
+        ].where((text) => text.isNotEmpty).join('\n'),
         'Keep My Draft',
+        destructive: false,
       );
-      if (overwrite && mounted) {
+      if (keep && mounted) {
         setState(() {
           _version = latest;
           _conflict = false;
@@ -1186,19 +1120,20 @@ class _DocumentEditorState extends State<DocumentEditor> {
       }
     } on VaultException catch (error) {
       if (mounted) setState(() => _error = error.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final p = Palette(context);
-    final title = widget.document == null ? 'New Document' : 'Edit Document';
     return CupertinoPageScaffold(
       backgroundColor: p.canvas,
       navigationBar: CupertinoNavigationBar(
         backgroundColor: p.canvas,
         border: null,
-        middle: Text(title),
+        middle: Text(_creating ? 'New Document' : 'Document Properties'),
         trailing: CupertinoButton(
           padding: EdgeInsets.zero,
           onPressed: _busy || _conflict ? null : persist,
@@ -1213,132 +1148,130 @@ class _DocumentEditorState extends State<DocumentEditor> {
             if (_error case final error?) ErrorText(error),
             if (_conflict)
               CupertinoButton(
-                onPressed: compareLatest,
+                onPressed: _busy ? null : reviewProperties,
                 child: const Text('Review latest version'),
               ),
             if (_busy) const CupertinoActivityIndicator(),
             Group(
               children: [
-                if (widget.document == null)
+                if (_creating) ...[
                   VaultRow(
                     title: 'Template',
                     subtitle: templates[_style]!.$1,
                     onTap: template,
                   ),
-                _text(_title, 'Document title', maxLength: 160),
+                  _text(_title, 'Document title', maxLength: 160),
+                ],
                 VaultRow(
                   title: 'Category',
                   subtitle: _category.label,
-                  onTap: () async {
-                    final choice = await choices(
-                      context,
-                      'Category',
-                      Category.values,
-                      (c) => c.label,
-                    );
-                    if (mounted && choice != null)
-                      setState(() => _category = choice);
-                  },
+                  onTap: _busy
+                      ? null
+                      : () async {
+                          final choice = await choices(
+                            context,
+                            'Category',
+                            Category.values,
+                            (c) => c.label,
+                          );
+                          if (mounted && choice != null)
+                            setState(() => _category = choice);
+                        },
                 ),
                 _text(_tags, 'Tags, separated by commas', maxLength: 240),
                 _text(_notes, 'Notes', maxLines: 3, maxLength: 3000),
               ],
             ),
-            SectionTitle(
-              'Fields',
-              action: CupertinoButton(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                onPressed: _fields.length >= 40
-                    ? null
-                    : () => setState(
-                        () =>
-                            _fields.add(_FieldInput(const VaultField('', ''))),
-                      ),
-                child: const Text('+ Add Field'),
-              ),
-            ),
-            if (_fields.isEmpty)
-              const Group(children: [VaultRow(title: 'No fields added')]),
-            for (var i = 0; i < _fields.length; i++)
-              Padding(
-                key: ObjectKey(_fields[i]),
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Group(
-                  children: [
-                    _text(_fields[i].label, 'Field label', maxLength: 100),
-                    _text(
-                      _fields[i].value,
-                      'Field value',
-                      maxLength: 800,
-                      obscure: _fields[i].kind == FieldKind.masked,
-                    ),
-                    VaultRow(
-                      title: 'Field type',
-                      subtitle: _fields[i].kind.label,
-                      onTap: () async {
-                        final field = _fields[i];
-                        final kind = await choices(
-                          context,
-                          'Field type',
-                          FieldKind.values,
-                          (f) => f.label,
-                        );
-                        if (mounted && kind != null)
-                          setState(() => field.kind = kind);
-                      },
-                    ),
-                    if (_fields[i].kind == FieldKind.date)
-                      CupertinoButton(
-                        onPressed: () => chooseDate(_fields[i]),
-                        child: const Text('Choose date'),
-                      ),
-                    Wrap(
-                      alignment: WrapAlignment.center,
-                      children: [
-                        CupertinoButton(
-                          onPressed: i == 0
-                              ? null
-                              : () => setState(
-                                  () => _fields.insert(
-                                    i - 1,
-                                    _fields.removeAt(i),
-                                  ),
-                                ),
-                          child: const Text('Move up'),
-                        ),
-                        CupertinoButton(
-                          onPressed: i == _fields.length - 1
-                              ? null
-                              : () => setState(
-                                  () => _fields.insert(
-                                    i + 1,
-                                    _fields.removeAt(i),
-                                  ),
-                                ),
-                          child: const Text('Move down'),
-                        ),
-                        CupertinoButton(
-                          onPressed: () => setState(
-                            () => _removedFields.add(_fields.removeAt(i)),
-                          ),
-                          child: Text(
-                            'Remove',
-                            style: TextStyle(color: p.danger),
+            if (_creating) ...[
+              SectionTitle(
+                'Fields',
+                action: CupertinoButton(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  onPressed: _fields.length >= 40
+                      ? null
+                      : () => setState(
+                          () => _fields.add(
+                            _FieldInput(const VaultField('', '')),
                           ),
                         ),
-                      ],
-                    ),
-                  ],
+                  child: const Text('+ Add Field'),
                 ),
               ),
-            if (widget.document != null)
-              CupertinoButton(
-                onPressed: _busy ? null : () => persist(deleting: true),
-                child: Text(
-                  'Delete Document',
-                  style: TextStyle(color: p.danger),
+              if (_fields.isEmpty)
+                const Group(children: [VaultRow(title: 'No fields added')]),
+              for (var i = 0; i < _fields.length; i++)
+                Padding(
+                  key: ObjectKey(_fields[i]),
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Group(
+                    children: [
+                      _text(_fields[i].label, 'Field label', maxLength: 100),
+                      _text(
+                        _fields[i].value,
+                        'Field value',
+                        maxLength: 800,
+                        obscure: _fields[i].kind == FieldKind.masked,
+                      ),
+                      VaultRow(
+                        title: 'Field type',
+                        subtitle: _fields[i].kind.label,
+                        onTap: () async {
+                          final field = _fields[i];
+                          final kind = await choices(
+                            context,
+                            'Field type',
+                            FieldKind.values,
+                            (f) => f.label,
+                          );
+                          if (mounted && kind != null)
+                            setState(() => field.kind = kind);
+                        },
+                      ),
+                      if (_fields[i].kind == FieldKind.date)
+                        CupertinoButton(
+                          onPressed: () => chooseDate(_fields[i]),
+                          child: const Text('Choose date'),
+                        ),
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        children: [
+                          CupertinoButton(
+                            onPressed: i == 0
+                                ? null
+                                : () => setState(
+                                    () => _fields.insert(
+                                      i - 1,
+                                      _fields.removeAt(i),
+                                    ),
+                                  ),
+                            child: const Text('Move up'),
+                          ),
+                          CupertinoButton(
+                            onPressed: i == _fields.length - 1
+                                ? null
+                                : () => setState(
+                                    () => _fields.insert(
+                                      i + 1,
+                                      _fields.removeAt(i),
+                                    ),
+                                  ),
+                            child: const Text('Move down'),
+                          ),
+                          CupertinoButton(
+                            onPressed: () => setState(
+                              () => _removedFields.add(_fields.removeAt(i)),
+                            ),
+                            child: Text(
+                              'Remove',
+                              style: TextStyle(color: p.danger),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
-              ),
+            ],
           ],
         ),
       ),
@@ -1349,7 +1282,7 @@ class _DocumentEditorState extends State<DocumentEditor> {
     var date = DateTime.tryParse(field.value.text) ?? DateTime.now();
     final result = await showCupertinoModalPopup<DateTime>(
       context: context,
-      builder: (context) => _Sheet(
+      builder: (context) => VaultSheet(
         title: 'Choose Date',
         action: CupertinoButton(
           onPressed: () => Navigator.pop(context, date),
@@ -1394,29 +1327,6 @@ class _DocumentEditorState extends State<DocumentEditor> {
     ),
   );
 }
-
-Future<T?> choices<T>(
-  BuildContext context,
-  String title,
-  Iterable<T> options,
-  String Function(T) label,
-) => showCupertinoModalPopup<T>(
-  context: context,
-  builder: (context) => CupertinoActionSheet(
-    title: Text(title),
-    actions: [
-      for (final option in options)
-        CupertinoActionSheetAction(
-          onPressed: () => Navigator.pop(context, option),
-          child: Text(label(option)),
-        ),
-    ],
-    cancelButton: CupertinoActionSheetAction(
-      onPressed: () => Navigator.pop(context),
-      child: const Text('Cancel'),
-    ),
-  ),
-);
 
 class _AttachmentPreview extends StatefulWidget {
   const _AttachmentPreview(

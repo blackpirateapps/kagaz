@@ -1,5 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
+import '../vault/models.dart';
+
 class Palette {
   Palette(BuildContext context)
     : canvas = resolve(context, _canvas),
@@ -12,7 +14,7 @@ class Palette {
       secondary = resolve(context, _secondary),
       separator = resolve(context, _separator),
       chevron = resolve(context, CupertinoColors.systemGrey),
-      danger = resolve(context, CupertinoColors.systemRed),
+      danger = resolve(context, _danger),
       dark = CupertinoTheme.brightnessOf(context) == Brightness.dark;
 
   static Color resolve(BuildContext context, Color color) =>
@@ -56,6 +58,12 @@ class Palette {
   static const _blueTint = CupertinoDynamicColor.withBrightness(
     color: Color(0xffdbe6fe),
     darkColor: Color(0xff223554),
+  );
+  static const _danger = CupertinoDynamicColor.withBrightnessAndContrast(
+    color: Color(0xffc62224),
+    darkColor: Color(0xffff6b64),
+    highContrastColor: Color(0xffa51316),
+    darkHighContrastColor: Color(0xffffa09b),
   );
   static const theme = CupertinoThemeData(primaryColor: _blue);
   final Color canvas,
@@ -308,9 +316,156 @@ Future<bool> confirm(
           CupertinoDialogAction(
             isDestructiveAction: destructive,
             onPressed: () => Navigator.pop(context, true),
-            child: Text(action),
+            child: Text(
+              action,
+              style: destructive
+                  ? TextStyle(color: Palette(context).danger)
+                  : null,
+            ),
           ),
         ],
       ),
     ) ??
     false;
+
+(IconData, TileTone) recordIcon(RecordStyle style) => switch (style) {
+  RecordStyle.aadhaar => (CupertinoIcons.person_crop_rectangle, TileTone.blue),
+  RecordStyle.pan => (CupertinoIcons.person_crop_rectangle, TileTone.violet),
+  RecordStyle.form => (CupertinoIcons.doc_text, TileTone.orange),
+  RecordStyle.signature => (CupertinoIcons.signature, TileTone.green),
+  RecordStyle.blank => (CupertinoIcons.doc, TileTone.blue),
+};
+
+class VaultSheet extends StatelessWidget {
+  const VaultSheet({
+    super.key,
+    required this.title,
+    required this.action,
+    required this.body,
+    this.onCancel,
+    this.heightFactor = .49,
+    this.backgroundColor,
+  });
+  final String title;
+  final Widget action, body;
+  final VoidCallback? onCancel;
+  final double heightFactor;
+  final Color? backgroundColor;
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context);
+    final titleWidget = Semantics(
+      header: true,
+      child: Text(
+        title,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontSize: 18,
+          fontWeight: FontWeight.w700,
+          color: p.label,
+          letterSpacing: -.4,
+        ),
+      ),
+    );
+    final cancel = CupertinoButton(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      minimumSize: const Size.square(44),
+      onPressed: onCancel ?? () => Navigator.pop(context),
+      child: const Text('Cancel'),
+    );
+    final largeText = MediaQuery.textScalerOf(context).scale(18) > 24;
+    final media = MediaQuery.of(context);
+    return Padding(
+      padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
+      child: LayoutBuilder(
+        builder: (context, constraints) => Container(
+          width: double.infinity,
+          height: (constraints.maxHeight - media.viewPadding.top).clamp(
+            0.0,
+            media.size.height * (largeText ? .72 : heightFactor),
+          ),
+          decoration: BoxDecoration(
+            color: backgroundColor ?? p.surface,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(19)),
+          ),
+          child: SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.manual,
+              child: Column(
+                children: [
+                  const SizedBox(height: 8),
+                  Center(
+                    child: Container(
+                      width: 37,
+                      height: 5,
+                      decoration: BoxDecoration(
+                        color: p.chevron,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+                    child: Column(
+                      children: [
+                        if (largeText) titleWidget,
+                        Row(
+                          children: [
+                            Expanded(
+                              flex: 3,
+                              child: Align(
+                                alignment: AlignmentDirectional.centerStart,
+                                child: cancel,
+                              ),
+                            ),
+                            if (!largeText)
+                              Expanded(flex: 7, child: titleWidget),
+                            Expanded(
+                              flex: 3,
+                              child: Align(
+                                alignment: AlignmentDirectional.centerEnd,
+                                child: action,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                    child: body,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Future<T?> choices<T>(
+  BuildContext context,
+  String title,
+  Iterable<T> options,
+  String Function(T) label,
+) => showCupertinoModalPopup<T>(
+  context: context,
+  builder: (context) => CupertinoActionSheet(
+    title: Text(title),
+    actions: [
+      for (final option in options)
+        CupertinoActionSheetAction(
+          onPressed: () => Navigator.pop(context, option),
+          child: Text(label(option)),
+        ),
+    ],
+    cancelButton: CupertinoActionSheetAction(
+      onPressed: () => Navigator.pop(context),
+      child: const Text('Cancel'),
+    ),
+  ),
+);

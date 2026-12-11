@@ -3,9 +3,39 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kagaz/vault/api.dart';
 import 'package:kagaz/vault/crypto.dart';
 import 'package:kagaz/vault/models.dart';
+import 'package:kagaz/vault/platform.dart';
+import 'package:kagaz/vault/repository.dart';
 import 'package:sodium/sodium_sumo.dart';
+
+class _DocumentApi extends VaultApi {
+  _DocumentApi() : super('https://vault.test');
+
+  late Json row;
+  late Json patch;
+
+  @override
+  Stream<Json> pages(String route) async* {
+    if (route == 'documents') yield row;
+  }
+
+  @override
+  Future<Json> json(String method, String route, [Json? payload]) async {
+    if (method == 'POST' && route == 'documents') {
+      return row = {...payload!, 'revision': 1};
+    }
+    expect((method, route), ('PATCH', 'documents/${row['id']}'));
+    patch = payload!;
+    expect(patch['expectedRevision'], row['revision']);
+    return row = {
+      ...row,
+      'details': patch['details'],
+      'revision': (row['revision'] as int) + 1,
+    };
+  }
+}
 
 void main() {
   late VaultCrypto crypto;
@@ -51,6 +81,60 @@ void main() {
       throwsA(isA<SodiumException>()),
     );
   });
+
+  test(
+    'encrypted document updates round-trip stable IDs and Unicode',
+    () async {
+      final api = _DocumentApi();
+      addTearDown(api.dispose);
+      final repo = VaultRepository(
+        api,
+        crypto,
+        DeviceServices(),
+        'test-vault',
+        crypto.key(),
+      );
+      addTearDown(repo.close);
+
+      final older = await repo.save(
+        const VaultDocument(
+          id: '',
+          title: 'Aadhaar Card',
+          category: Category.identity,
+          style: RecordStyle.aadhaar,
+          fields: [VaultField('Name', 'Ananya Sharma')],
+        ),
+      );
+      expect(older.fields.single.id, isNull);
+
+      final fieldId = crypto.id();
+      await repo.save(
+        VaultDocument(
+          id: older.id,
+          title: older.title,
+          category: older.category,
+          style: older.style,
+          revision: older.revision,
+          fields: [
+            ...older.fields,
+            VaultField('हिंदी नाम', 'अनन्या शर्मा', FieldKind.text, fieldId),
+          ],
+        ),
+      );
+
+      expect(api.patch.keys, unorderedEquals(['details', 'expectedRevision']));
+      expect(api.patch['details'], isNot(contains(fieldId)));
+      expect(api.patch['details'], isNot(contains('अनन्या शर्मा')));
+      final reopened = (await repo.load()).single;
+      expect(reopened.fields.first.label, 'Name');
+      expect(reopened.fields.last.toJson(), {
+        'label': 'हिंदी नाम',
+        'value': 'अनन्या शर्मा',
+        'kind': 'text',
+        'id': fieldId,
+      });
+    },
+  );
 
   test('password change and recovery rewrap the same vault key', () async {
     final vault = crypto.key(), recovery = crypto.key();

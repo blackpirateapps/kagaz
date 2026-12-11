@@ -15,9 +15,15 @@ Kagaz is an invite-only encrypted document vault. Read [AGENTS.md](AGENTS.md) be
 
 The later account requirement adds username/password signup and sign-in alongside passkeys. Both signup methods require an invitation. The account password goes to the Worker over HTTPS and has a salted scrypt verifier. The separate vault passphrase derives the encryption key on the device. The first account follows the same invite flow as later accounts.
 
+## Document editing
+
+- Open **Edit** from Details to change the document name and fields. The **Add Field** and **Edit Field** sheets support Unicode text, dates, and masked text. Field IDs are stored inside encrypted document details and are assigned to older fields when saved through the editor.
+- **Done** uses the existing encrypted save and revision check. Failed saves keep the draft, and revision conflicts require reviewing the latest version before retrying. **Edit Properties** and **Delete Document** are available on Details, alongside attachment management.
+- Compared synthetic Aadhaar editor and Add Field captures with the supplied mockup. The Flutter tests cover Unicode and field IDs through an encrypted save and reload, field removal and cancellation, retries and conflicts, masking, and a dark 320 × 600 layout with 2× text and keyboard insets.
+
 ## CI and verification
 
-- [Test Kagaz](.github/workflows/test.yml) runs Flutter analysis/tests and Worker integration tests. The [run for `3ddc95e`](https://github.com/blackpirateapps/kagaz/actions/runs/48829179296) passed. The last local Flutter run passed nine tests.
+- [Test Kagaz](.github/workflows/test.yml) runs Flutter analysis/tests and Worker integration tests. The [run for `3ddc95e`](https://github.com/blackpirateapps/kagaz/actions/runs/48829179296) passed. The editor change passed 15 local Flutter tests. Analysis completed with informational lints.
 - [Build signed Android APKs](.github/workflows/build-apk.yml) runs on pushes to `main` and manual dispatch. GitHub installs the Android SDK and runs Flutter 3.50.3 on JDK 21. JDK 21 addresses a release lint crash triggered by `List.removeLast()` on JDK 17. The [run for `3ddc95e`](https://github.com/blackpirateapps/kagaz/actions/runs/48829179500) succeeded and uploaded signed APKs for `arm64-v8a`, `armeabi-v7a`, and `x86_64`.
 - GitHub signing uses the repository secrets `KAGAZ_KEYSTORE_BASE64`, `KAGAZ_KEYSTORE_PASSWORD`, `KAGAZ_KEY_ALIAS`, and `KAGAZ_KEY_PASSWORD`. The build reads `KAGAZ_API_ORIGIN` from a repository secret, with a variable as a fallback. The current setting targets staging.
 
@@ -31,3 +37,5 @@ The later account requirement adds username/password signup and sign-in alongsid
 ## Pending verification
 
 Verify signup, passkey association, and attachment upload and preview on a physical Android device using a signed artifact and synthetic records. The deployment check covered API health and rejected credentials. iOS build and device verification are also pending. See the [verification checklist](docs/verification.md).
+
+Verify the editor with TalkBack and VoiceOver on physical devices, including masked-field announcements, keyboard navigation, and the app switcher after revealing a value.

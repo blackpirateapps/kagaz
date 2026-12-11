@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'dart:typed_data';
@@ -31,6 +32,9 @@ class _SyntheticVault extends VaultDriver {
       title: 'Aadhaar Card',
       category: Category.identity,
       style: RecordStyle.aadhaar,
+      tags: const ['test'],
+      order: const ['1', '2', '3', '4'],
+      revision: 1,
       fields: const [
         VaultField('Name', 'Ananya Sharma'),
         VaultField('Aadhaar number', '0000 0000 1234', FieldKind.masked),
@@ -86,6 +90,10 @@ class _SyntheticVault extends VaultDriver {
       );
 
   int commits = 0;
+  int saves = 0;
+  VaultException? nextSaveError;
+  Completer<void>? saveGate;
+  VaultDocument? remoteDocument;
   @override
   List<VaultDocument> get documents => _docs;
   @override
@@ -101,7 +109,46 @@ class _SyntheticVault extends VaultDriver {
   }
 
   @override
-  Future<void> refresh() async {}
+  Future<void> refresh() async {
+    if (remoteDocument case final doc?) {
+      _docs[_docs.indexWhere((item) => item.id == doc.id)] = doc;
+      notifyListeners();
+    }
+  }
+
+  @override
+  Future<void> save(VaultDocument document) async {
+    saves++;
+    await saveGate?.future;
+    if (nextSaveError case final error?) {
+      nextSaveError = null;
+      throw error;
+    }
+    final index = _docs.indexWhere((doc) => doc.id == document.id);
+    final latest = _docs[index];
+    if (latest.revision != document.revision) {
+      throw const VaultException(
+        'This item changed on another device.',
+        code: 'revision_conflict',
+      );
+    }
+    _docs[index] = VaultDocument(
+      id: document.id,
+      title: document.title,
+      category: document.category,
+      style: document.style,
+      fields: document.fields
+          .map((field) => VaultField.fromJson(field.toJson()))
+          .toList(),
+      tags: document.tags,
+      notes: document.notes,
+      attachments: latest.attachments,
+      order: document.order,
+      revision: document.revision + 1,
+    );
+    notifyListeners();
+  }
+
   @override
   Future<SelectedAttachment?> pickFile() async => const SelectedAttachment(
     'aadhaar-small.pdf',
@@ -192,6 +239,27 @@ Future<void> _capture(WidgetTester tester, String name) async {
     image.dispose();
   });
 }
+
+Future<void> _tapText(WidgetTester tester, String text) async {
+  final target = find.text(text).hitTestable().last;
+  await tester.tap(target);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _openEditor(
+  WidgetTester tester, [
+  String title = 'Aadhaar Card',
+]) async {
+  await _tapText(tester, title);
+  await _tapText(tester, 'Edit');
+}
+
+Finder _sheetInput(int index) => find
+    .descendant(
+      of: find.byType(VaultSheet).last,
+      matching: find.byType(CupertinoTextField),
+    )
+    .at(index);
 
 void main() {
   setUpAll(() async {
@@ -354,4 +422,299 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('Unicode fields survive a failed save, retry, and rename', (
+    tester,
+  ) async {
+    final vault = _SyntheticVault()
+      ..nextSaveError = const VaultException('Save interrupted. Try again.')
+      ..saveGate = Completer<void>();
+    await _show(tester, vault);
+    await _openEditor(tester);
+    expect(find.text('Edit Document'), findsOneWidget);
+    expect(find.text('•••• •••• 1234'), findsOneWidget);
+    expect(find.text('0000 0000 1234'), findsNothing);
+
+    final titleInput = find.byType(CupertinoTextField);
+    await tester.enterText(titleInput, '   ');
+    await _tapText(tester, 'Done');
+    expect(find.text('Enter a document name.'), findsOneWidget);
+    expect(vault.saves, 0);
+    await tester.enterText(titleInput, 'Aadhaar Card');
+    await tester.pumpAndSettle();
+    await _tapText(tester, 'Add field');
+    await _tapText(tester, 'Add');
+    expect(find.text('Enter a field label.'), findsOneWidget);
+    expect(find.text('Enter a field value.'), findsOneWidget);
+    await tester.enterText(_sheetInput(0), 'Name in Hindi');
+    await tester.enterText(_sheetInput(1), 'अनन्या शर्मा');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    await _capture(tester, 'add-field-light');
+    await _tapText(tester, 'Add');
+    expect(find.text('अनन्या शर्मा'), findsOneWidget);
+    expect(vault.documents.first.fields, hasLength(4));
+    await _capture(tester, 'edit-document-light');
+
+    final done = find.text('Done');
+    await tester.tap(done);
+    await tester.tap(done);
+    await tester.pump();
+    expect(vault.saves, 1);
+    expect(done, findsNothing);
+    await tester.binding.handlePopRoute();
+    expect(find.text('Edit Document'), findsOneWidget);
+    vault.saveGate!.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Save interrupted. Try again.'), findsOneWidget);
+    expect(find.text('अनन्या शर्मा'), findsOneWidget);
+    await _tapText(tester, 'Retry');
+    expect(find.text('Name in Hindi'), findsOneWidget);
+    expect(find.text('अनन्या शर्मा'), findsOneWidget);
+    final savedField = vault.documents.first.fields.last;
+    final builtInId = vault.documents.first.fields.first.id;
+    expect(savedField.id, isNotEmpty);
+
+    await _tapText(tester, 'Edit');
+    await _tapText(tester, 'Name');
+    await tester.enterText(_sheetInput(0), 'Full name');
+    await _tapText(tester, 'Save');
+    await _tapText(tester, 'Name in Hindi');
+    await tester.enterText(_sheetInput(0), 'हिंदी नाम');
+    await tester.enterText(_sheetInput(1), 'अनन्या');
+    await _tapText(tester, 'Save');
+    await _tapText(tester, 'Done');
+    expect(find.text('Full name'), findsOneWidget);
+    expect(find.text('हिंदी नाम'), findsOneWidget);
+    expect(find.text('अनन्या'), findsOneWidget);
+    final document = vault.documents.first;
+    expect(document.fields.first.label, 'Full name');
+    expect(document.fields.first.id, builtInId);
+    expect(document.fields.last.id, savedField.id);
+    expect(document.tags, ['test']);
+    expect(document.order, ['1', '2', '3', '4']);
+    expect(document.attachments, hasLength(4));
+
+    await _tapText(tester, 'Edit');
+    await _tapText(tester, 'हिंदी नाम');
+    await _tapText(tester, 'Remove Field');
+    await _tapText(tester, 'Remove Field');
+    await _tapText(tester, 'Done');
+    expect(
+      vault.documents.first.fields.any((field) => field.id == savedField.id),
+      isFalse,
+    );
+
+    final editProperties = find.text('Edit Properties');
+    await tester.scrollUntilVisible(editProperties, 200);
+    await _tapText(tester, 'Edit Properties');
+    expect(find.text('Document Properties'), findsOneWidget);
+    await tester.enterText(find.byType(CupertinoTextField).last, 'Synthetic note');
+    await _tapText(tester, 'Save');
+    expect(vault.documents.first.notes, 'Synthetic note');
+    expect(vault.documents.first.fields.first.id, builtInId);
+  });
+
+  testWidgets(
+    'sheet cancellation and discarding a draft preserve saved fields',
+    (tester) async {
+      final vault = _SyntheticVault();
+      await _show(tester, vault);
+      await _openEditor(tester);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Discard changes?'), findsNothing);
+      expect(find.text('Details'), findsOneWidget);
+
+      await _tapText(tester, 'Edit');
+      await _tapText(tester, 'Name');
+      await tester.enterText(_sheetInput(0), 'Changed name');
+      await _tapText(tester, 'Cancel');
+      expect(find.text('Name'), findsOneWidget);
+      expect(find.text('Changed name'), findsNothing);
+      await _tapText(tester, 'Add field');
+      await tester.enterText(_sheetInput(0), 'Draft field');
+      await tester.enterText(_sheetInput(1), 'Draft value');
+      await _tapText(tester, 'Add');
+      await _tapText(tester, 'Draft field');
+      await _tapText(tester, 'Remove Field');
+      expect(find.text('Remove field?'), findsOneWidget);
+      await _tapText(tester, 'Cancel');
+      expect(find.text('Edit Field'), findsOneWidget);
+      await _tapText(tester, 'Remove Field');
+      await _tapText(tester, 'Remove Field');
+      expect(find.text('Draft field'), findsNothing);
+      await tester.enterText(find.byType(CupertinoTextField), 'Draft title');
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Discard changes?'), findsOneWidget);
+      await _tapText(tester, 'Cancel');
+      expect(find.text('Draft title'), findsOneWidget);
+      await _tapText(tester, 'Cancel');
+      await _tapText(tester, 'Discard Changes');
+      expect(find.text('Details'), findsOneWidget);
+      expect(find.text('Aadhaar Card'), findsOneWidget);
+      expect(vault.saves, 0);
+
+      await _tapText(tester, 'Edit');
+      await _tapText(tester, 'Name');
+      await _tapText(tester, 'Remove Field');
+      await _tapText(tester, 'Remove Field');
+      await _tapText(tester, 'Done');
+      expect(
+        vault.documents.first.fields.map((field) => field.label),
+        isNot(contains('Name')),
+      );
+    },
+  );
+
+  testWidgets(
+    'date input, distinct reveal targets, and privacy on background',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      final vault = _SyntheticVault();
+      await _show(tester, vault);
+      await _openEditor(tester);
+      expect(find.bySemanticsLabel(RegExp(r'1234')), findsNothing);
+      await tester.tap(
+        find.bySemanticsLabel('Reveal Aadhaar number').hitTestable(),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('0000 0000 1234'), findsOneWidget);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pumpAndSettle();
+      expect(find.text('0000 0000 1234'), findsNothing);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+
+      await _tapText(tester, 'Aadhaar number');
+      expect(
+        tester.widget<CupertinoTextField>(_sheetInput(1)).obscureText,
+        isTrue,
+      );
+      await tester.tap(find.bySemanticsLabel('Reveal value').hitTestable());
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<CupertinoTextField>(_sheetInput(1)).obscureText,
+        isFalse,
+      );
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<CupertinoTextField>(_sheetInput(1)).obscureText,
+        isTrue,
+      );
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await _tapText(tester, 'Cancel');
+
+      await _tapText(tester, 'Date of birth');
+      await _tapText(tester, '14 Apr 2002');
+      expect(
+        tester
+            .widget<CupertinoDatePicker>(find.byType(CupertinoDatePicker))
+            .initialDateTime,
+        DateTime(2002, 4, 14),
+      );
+      await _tapText(tester, 'Cancel');
+      await _tapText(tester, 'Cancel');
+      await _tapText(tester, 'Add field');
+      await tester.enterText(_sheetInput(0), 'Renewal date');
+      await _tapText(tester, 'Field type');
+      await _tapText(tester, 'Date');
+      await _tapText(tester, 'Add');
+      expect(find.text('Choose a valid date.'), findsOneWidget);
+      await _tapText(tester, 'Choose date');
+      await _tapText(tester, 'Done');
+      await _tapText(tester, 'Add');
+      await _tapText(tester, 'Add field');
+      await tester.enterText(_sheetInput(0), 'Backup identifier');
+      await _tapText(tester, 'Field type');
+      await _tapText(tester, 'Masked Text');
+      await tester.enterText(_sheetInput(1), '000123');
+      await _tapText(tester, 'Add');
+      expect(find.text('000123'), findsNothing);
+      await _tapText(tester, 'Done');
+      final fields = vault.documents.first.fields;
+      expect(fields[4].kind, FieldKind.date);
+      expect(fields[4].value, isNotEmpty);
+      expect(fields[5].kind, FieldKind.masked);
+      expect(fields[5].value, '000123');
+      semantics.dispose();
+    },
+  );
+
+  testWidgets(
+    'empty editor and field sheet fit a narrow display and keyboard',
+    (tester) async {
+      final vault = _SyntheticVault()..appearance = Appearance.dark;
+      await _show(tester, vault, size: const Size(320, 600));
+      await _openEditor(tester, 'PAN Card');
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpAndSettle();
+      expect(find.text('Edit Document').hitTestable(), findsOneWidget);
+      await _tapText(tester, 'Add field');
+      await tester.enterText(_sheetInput(0), 'हिंदी नाम');
+      await tester.enterText(_sheetInput(1), 'अनन्या शर्मा');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 265);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(_sheetInput(1)).bottom, lessThanOrEqualTo(335));
+      expect(tester.takeException(), isNull);
+      await _capture(tester, 'add-field-dark-large-text');
+      tester.view.resetViewInsets();
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Add'));
+      await _tapText(tester, 'Add');
+      await _tapText(tester, 'Done');
+      expect(vault.documents[1].fields.single.value, 'अनन्या शर्मा');
+    },
+  );
+
+  testWidgets(
+    'reviewing a conflicting revision keeps the draft and remote metadata',
+    (tester) async {
+      final vault = _SyntheticVault()
+        ..nextSaveError = const VaultException(
+          'This item changed on another device.',
+          code: 'revision_conflict',
+        );
+      final original = vault.documents.first;
+      vault.remoteDocument = VaultDocument(
+        id: original.id,
+        title: 'Aadhaar on other device',
+        category: original.category,
+        style: original.style,
+        fields: original.fields,
+        notes: 'Note from other device',
+        tags: const ['remote tag'],
+        attachments: original.attachments,
+        order: original.order.reversed.toList(),
+        revision: 2,
+      );
+      await _show(tester, vault);
+      await _openEditor(tester);
+      await tester.enterText(
+        find.byType(CupertinoTextField),
+        'My revised Aadhaar',
+      );
+      await _tapText(tester, 'Done');
+      await _tapText(tester, 'Review latest version');
+      expect(
+        find.text('Latest version: Aadhaar on other device'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Aadhaar number: Hidden'), findsOneWidget);
+      expect(find.textContaining('0000 0000 1234'), findsNothing);
+      await _tapText(tester, 'Keep My Draft');
+      await _tapText(tester, 'Done');
+      final saved = vault.documents.first;
+      expect(saved.title, 'My revised Aadhaar');
+      expect(saved.notes, 'Note from other device');
+      expect(saved.tags, ['remote tag']);
+      expect(saved.order, ['4', '3', '2', '1']);
+      expect(saved.revision, 3);
+    },
+  );
 }
