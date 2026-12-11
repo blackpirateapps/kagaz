@@ -83,6 +83,7 @@ class _VaultListState extends State<VaultList> {
         child: SafeArea(
           bottom: false,
           child: CustomScrollView(
+            key: const Key('vault-scroll'),
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             slivers: [
               CupertinoSliverRefreshControl(

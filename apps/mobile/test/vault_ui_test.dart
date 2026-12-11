@@ -1088,9 +1088,15 @@ void main() {
           final tag = '${theme.name}-${width}x$height';
           await _capture(tester, 'import-vault-$tag');
           if (width == 320) {
-            await tester.drag(
-              find.byType(CustomScrollView).hitTestable().first,
-              const Offset(0, -180),
+            await tester.scrollUntilVisible(
+              find.text('3 files to organize'),
+              90,
+              scrollable: find.descendant(
+                of: find.byKey(const Key('vault-scroll')),
+                matching: find.byWidgetPredicate(
+                  (widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down,
+                ),
+              ),
             );
             await tester.pumpAndSettle();
           }
@@ -1103,7 +1109,9 @@ void main() {
               85,
               scrollable: find.descendant(
                 of: find.byKey(const Key('inbox-scroll')),
-                matching: find.byType(Scrollable),
+                matching: find.byWidgetPredicate(
+                  (widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down,
+                ),
               ),
             );
             await tester.pumpAndSettle();
@@ -1129,7 +1137,9 @@ void main() {
               85,
               scrollable: find.descendant(
                 of: find.byKey(const Key('settings-scroll')),
-                matching: find.byType(Scrollable),
+                matching: find.byWidgetPredicate(
+                  (widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down,
+                ),
               ),
             );
             await tester.pumpAndSettle();

@@ -390,11 +390,18 @@ class _AutoImportScreenState extends State<AutoImportScreen> {
                       padding: 8,
                       subtitle: compact ? null : _lastScan(context, status),
                       trailing: compact
-                          ? Text(
-                              _lastScan(context, status),
-                              style: TextStyle(
-                                color: p.secondary,
-                                fontSize: 13,
+                          ? ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth:
+                                    MediaQuery.sizeOf(context).width * .48,
+                              ),
+                              child: Text(
+                                _lastScan(context, status),
+                                style: TextStyle(
+                                  color: p.secondary,
+                                  fontSize: 13,
+                                ),
+                                textAlign: TextAlign.end,
                               ),
                             )
                           : null,
@@ -465,9 +472,12 @@ class _AutoImportScreenState extends State<AutoImportScreen> {
                         title: 'Retry failed uploads',
                         subtitle: switch (status.failureReason) {
                           'quota' => 'The vault storage limit was reached.',
-                          'file_size' => 'Files must be between 1 byte and 25 MiB.',
-                          'unknown_size' => 'Use a folder that reports file sizes.',
-                          'incomplete' => 'Check that the source file has finished saving.',
+                          'file_size' =>
+                            'Files must be between 1 byte and 25 MiB.',
+                          'unknown_size' =>
+                            'Use a folder that reports file sizes.',
+                          'incomplete' =>
+                            'Check that the source file has finished saving.',
                           _ => 'Check that the source files are readable and local storage is available.',
                         },
                         onTap: _busy ? null : () => _run('retry'),
