@@ -410,11 +410,12 @@ class VaultCrypto {
     SecureKey key,
     CryptoContext context,
     Attachment attachment,
-    void Function() checkOpen,
-  ) async {
+    void Function() checkOpen, {
+    Uint8List? fileAad,
+  }) async {
     final input = _StreamBytes(source);
     final stream = sodium.crypto.secretStream;
-    final aad = context.aad('attachment-file');
+    final aad = fileAad ?? context.aad('attachment-file');
     final head = BytesBuilder(copy: true);
     var seen = 0;
     var ended = false;

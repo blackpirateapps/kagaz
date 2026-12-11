@@ -5,11 +5,11 @@ import { all, body, cipher, fail, first, json, missing, now, number, opaque, pag
   paged, passwordEnvelope, random, statement } from './common.ts';
 import type { Env } from './common.ts';
 
-const maxRevision = 2_147_483_647;
-const maxCiphertext = 25 * 1024 * 1024 + 28 + 401 * 21;
-const reservationSeconds = 3600;
-const cleanupDelay = 600;
-const binaryHeaders = { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+export const maxRevision = 2_147_483_647;
+export const maxCiphertext = 25 * 1024 * 1024 + 28 + 401 * 21;
+export const reservationSeconds = 3600;
+export const cleanupDelay = 600;
+export const binaryHeaders = { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 
 function envelope(row: Row) {
   return { password: JSON.parse(String(row.password)), recovery: String(row.recovery), revision: Number(row.revision) };
@@ -109,7 +109,7 @@ export async function documentsRoute(request: Request, url: URL, db: Client, acc
   return missing();
 }
 
-const attachmentFields = 'id, metadata, wrapped_key AS wrappedKey, revision, state, bytes';
+const attachmentFields = 'id, metadata, wrapped_key AS wrappedKey, revision, state, bytes, import_key_id';
 const belongs = 'a.account_id=? AND a.document_id=? AND a.id=? AND d.deleted=0';
 const joined = `FROM attachments a JOIN documents d ON d.account_id=a.account_id AND d.id=a.document_id`;
 
@@ -123,10 +123,11 @@ function attachmentResult(row: Row) {
     id: String(row.id), state: String(row.state), bytes: Number(row.bytes),
     metadata: String(row.metadata), wrappedKey: String(row.wrapped_key ?? row.wrappedKey),
     revision: Number(row.revision),
+    ...(row.import_key_id ? {importKeyId: String(row.import_key_id)} : {}),
   };
 }
 
-function quota(raw: string, fallback: number): number {
+export function quota(raw: string, fallback: number): number {
   const value = Number(raw);
   return Number.isSafeInteger(value) && value > 0 ? value : fallback;
 }
@@ -140,13 +141,12 @@ async function reserve(request: Request, db: Client, env: Env, account: string, 
   const metadata = cipher(data.metadata, 4000);
   const key = cipher(data.wrappedKey, 96);
   const args = [account, doc, id, token, `objects/${random()}`, bytes, now() + reservationSeconds, metadata, key];
-  const ready = "state IN ('reserved','committed')";
   await db.execute(statement(`INSERT INTO attachments
     (account_id,document_id,id,idempotency,object_key,bytes,expires_at,metadata,wrapped_key,state)
     SELECT ?,?,?,?,?,?,?,?,?,'reserved' WHERE
     EXISTS (SELECT 1 FROM documents WHERE ${activeDocument}) AND
-    (SELECT COALESCE(SUM(bytes),0) FROM attachments WHERE account_id=? AND ${ready}) + ? <= ? AND
-    (SELECT COALESCE(SUM(bytes),0) FROM attachments WHERE ${ready}) + ? <= ?
+    (SELECT COALESCE(SUM(bytes),0) FROM live_objects WHERE account_id=?) + ? <= ? AND
+    (SELECT COALESCE(SUM(bytes),0) FROM live_objects) + ? <= ?
     ON CONFLICT DO NOTHING`, [
     ...args, account, doc, account, bytes, quota(env.ACCOUNT_QUOTA_BYTES, 1073741824),
     bytes, quota(env.DEPLOYMENT_QUOTA_BYTES, 10737418240),
@@ -168,7 +168,7 @@ async function reserve(request: Request, db: Client, env: Env, account: string, 
   return json(attachmentResult(row), 201);
 }
 
-async function upload(request: Request, env: Env, row: Row) {
+export async function upload(request: Request, env: Env, row: Row) {
   const bytes = Number(row.bytes);
   const key = String(row.object_key);
   if (row.state !== 'reserved') return fail(409, 'attachment_committed');
@@ -280,6 +280,11 @@ export async function attachmentsRoute(request: Request, url: URL, db: Client, e
 
 export async function reconcile(db: Client, bucket: R2Bucket, time = now()) {
   await db.batch([
+    statement(`INSERT INTO import_storage_jobs SELECT object_key, ? FROM imports
+      WHERE state='reserved' AND expires_at<=? ON CONFLICT(object_key) DO NOTHING`,
+    [time + cleanupDelay, time]),
+    statement(`UPDATE imports SET state='expired',metadata='',sealed_key='',object_key=NULL
+      WHERE state='reserved' AND expires_at<=?`, [time]),
     statement(`INSERT INTO storage_jobs SELECT object_key, ? FROM attachments
       WHERE state='reserved' AND expires_at<=? ON CONFLICT(object_key) DO NOTHING`,
     [time + cleanupDelay, time]),
@@ -302,13 +307,25 @@ export async function reconcile(db: Client, bucket: R2Bucket, time = now()) {
       // The durable job remains due for the next invocation.
     }
   }
+  const expiredImports = await all(db, `SELECT job.object_key FROM import_storage_jobs job
+    WHERE job.run_after<=? AND NOT EXISTS (SELECT 1 FROM live_objects live WHERE live.object_key=job.object_key)
+    ORDER BY job.run_after LIMIT 100`, [time]);
+  for (const job of expiredImports) {
+    const key = String(job.object_key);
+    try {
+      await bucket.delete(key);
+      await db.execute(statement('DELETE FROM import_storage_jobs WHERE object_key=?', [key]));
+    } catch {
+      // The durable job remains due for the next invocation.
+    }
+  }
   const state = await first(db, "SELECT value FROM maintenance_state WHERE name='objects-cursor'");
   const prefix = 'objects/';
   const listing = await bucket.list({prefix, limit: 100, cursor: state ? String(state.value) : undefined});
   if (listing.objects.length) {
     const keys = listing.objects.map((object) => object.key);
-    const active = await all(db, `SELECT object_key FROM attachments
-      WHERE state IN ('committed','reserved') AND object_key IN (${keys.map(() => '?').join(',')})`, keys);
+    const active = await all(db, `SELECT object_key FROM live_objects
+      WHERE object_key IN (${keys.map(() => '?').join(',')})`, keys);
     const live = new Set(active.map((row) => String(row.object_key)));
     const orphans = listing.objects.filter((object) =>
       !live.has(object.key) && object.uploaded.getTime() <= (time - cleanupDelay) * 1000).map((object) => object.key);

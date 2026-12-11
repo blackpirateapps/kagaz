@@ -7,6 +7,7 @@ import 'package:pdfrx/pdfrx.dart';
 
 import '../vault/driver.dart';
 import '../vault/models.dart';
+import '../vault/import_models.dart';
 import '../vault/platform.dart';
 import 'design.dart';
 import 'document_editor.dart';
@@ -20,7 +21,8 @@ IconTile fileIcon(FileKind kind, {bool selection = false}) => IconTile(
 );
 
 class VaultList extends StatefulWidget {
-  const VaultList({super.key, required this.driver});
+  const VaultList({super.key, required this.driver, this.openInbox});
+  final VoidCallback? openInbox;
   final VaultDriver driver;
   @override
   State<VaultList> createState() => _VaultListState();
@@ -44,7 +46,7 @@ class _VaultListState extends State<VaultList> {
 
   Future<void> add() async {
     final id = await Navigator.of(context).push<String>(
-      CupertinoPageRoute(builder: (_) => _DocumentForm(driver: widget.driver)),
+      CupertinoPageRoute(builder: (_) => DocumentForm(driver: widget.driver)),
     );
     if (mounted && id != null) details(id);
   }
@@ -190,6 +192,13 @@ class _VaultListState extends State<VaultList> {
                         },
                         child: const Text('Retry sync'),
                       ),
+                    ],
+                    if (widget.openInbox != null) ...[
+                      InboxEntry(
+                        count: driver.inboxCount,
+                        onTap: widget.openInbox!,
+                      ),
+                      const SizedBox(height: 5),
                     ],
                     if (visible.isNotEmpty)
                       Group(
@@ -381,8 +390,7 @@ class _DocumentDetailsState extends State<DocumentDetails>
         if (!mounted || driver.stage != VaultStage.open) return;
         await Navigator.of(context).push(
           CupertinoPageRoute<void>(
-            builder: (_) =>
-                _AttachmentPreview(driver, doc.id, attachment, file),
+            builder: (_) => AttachmentPreview(driver, doc.id, attachment, file),
           ),
         );
       } finally {
@@ -635,7 +643,7 @@ class _DocumentDetailsState extends State<DocumentDetails>
                                   hideFields();
                                   Navigator.of(context).push<String>(
                                     CupertinoPageRoute(
-                                      builder: (_) => _DocumentForm(
+                                      builder: (_) => DocumentForm(
                                         driver: driver,
                                         document: doc,
                                       ),
@@ -998,13 +1006,19 @@ class _AddAttachmentState extends State<AddAttachment> {
   }
 }
 
-class _DocumentForm extends StatefulWidget {
-  const _DocumentForm({required this.driver, this.document});
+class DocumentForm extends StatefulWidget {
+  const DocumentForm({
+    super.key,
+    required this.driver,
+    this.document,
+    this.imports = const [],
+  });
+  final List<InboxFile> imports;
   final VaultDriver driver;
   final VaultDocument? document;
 
   @override
-  State<_DocumentForm> createState() => _DocumentFormState();
+  State<DocumentForm> createState() => _DocumentFormState();
 }
 
 class _FieldInput {
@@ -1020,7 +1034,7 @@ class _FieldInput {
   }
 }
 
-class _DocumentFormState extends State<_DocumentForm> {
+class _DocumentFormState extends State<DocumentForm> {
   static const templates = <RecordStyle, (String, Category, List<VaultField>)>{
     RecordStyle.blank: ('Blank', Category.other, []),
     RecordStyle.aadhaar: (
@@ -1060,6 +1074,7 @@ class _DocumentFormState extends State<_DocumentForm> {
   late final TextEditingController _title, _tags, _notes;
   late final List<_FieldInput> _fields;
   final _removedFields = <_FieldInput>[];
+  late final _imports = widget.imports.toList();
   late RecordStyle _style;
   DocumentIcon _icon = DocumentIcon.automatic;
   late Category _category;
@@ -1152,40 +1167,43 @@ class _DocumentFormState extends State<_DocumentForm> {
       final existing = _creating
           ? widget.driver.documents.map((doc) => doc.id).toSet()
           : const <String>{};
-      await widget.driver.save(
-        VaultDocument(
-          id: doc?.id ?? '',
-          title: doc?.title ?? _title.text.trim(),
-          category: _category,
-          style: doc?.style ?? _style,
-          icon: doc?.icon ?? _icon,
-          fields:
-              doc?.fields ??
-              _fields
-                  .map(
-                    (field) => VaultField(
-                      field.label.text.trim(),
-                      field.value.text,
-                      field.kind,
-                    ),
-                  )
-                  .toList(),
-          tags: _tags.text
-              .split(',')
-              .map((tag) => tag.trim())
-              .where((tag) => tag.isNotEmpty)
-              .toSet()
-              .toList(),
-          notes: _notes.text,
-          attachments: doc?.attachments ?? [],
-          order: doc?.order ?? [],
-          revision: doc?.revision ?? 0,
-        ),
+      final draft = VaultDocument(
+        id: doc?.id ?? '',
+        title: doc?.title ?? _title.text.trim(),
+        category: _category,
+        style: doc?.style ?? _style,
+        icon: doc?.icon ?? _icon,
+        fields:
+            doc?.fields ??
+            _fields
+                .map(
+                  (field) => VaultField(
+                    field.label.text.trim(),
+                    field.value.text,
+                    field.kind,
+                  ),
+                )
+                .toList(),
+        tags: _tags.text
+            .split(',')
+            .map((tag) => tag.trim())
+            .where((tag) => tag.isNotEmpty)
+            .toSet()
+            .toList(),
+        notes: _notes.text,
+        attachments: doc?.attachments ?? [],
+        order: doc?.order ?? [],
+        revision: doc?.revision ?? 0,
       );
+      final organized = _imports.isEmpty
+          ? null
+          : await widget.driver.organizeInbox(_imports, draft);
+      if (organized == null) await widget.driver.save(draft);
       if (mounted && ModalRoute.of(context)?.isCurrent == true) {
         Navigator.pop(
           context,
-          doc?.id ??
+          organized?.id ??
+              doc?.id ??
               widget.driver.documents
                   .firstWhere((doc) => !existing.contains(doc.id))
                   .id,
@@ -1316,6 +1334,32 @@ class _DocumentFormState extends State<_DocumentForm> {
                 _text(_notes, 'Notes', maxLines: 3, maxLength: 3000),
               ],
             ),
+            if (_imports.isNotEmpty) ...[
+              const SectionTitle('Inbox attachments'),
+              const SizedBox(height: 7),
+              Group(
+                children: [
+                  for (final item in _imports)
+                    VaultRow(
+                      title: item.attachment.label,
+                      subtitle: item.attachment.subtitle,
+                      leading: fileIcon(item.attachment.kind),
+                      trailing: CupertinoButton(
+                        padding: EdgeInsets.zero,
+                        minimumSize: const Size.square(48),
+                        onPressed: _busy
+                            ? null
+                            : () => setState(() => _imports.remove(item)),
+                        child: const Icon(
+                          CupertinoIcons.minus_circle,
+                          semanticLabel: 'Remove from draft',
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 18),
+            ],
             if (_creating) ...[
               SectionTitle(
                 'Fields',
@@ -1462,22 +1506,28 @@ class _DocumentFormState extends State<_DocumentForm> {
   );
 }
 
-class _AttachmentPreview extends StatefulWidget {
-  const _AttachmentPreview(
+class AttachmentPreview extends StatefulWidget {
+  const AttachmentPreview(
     this.driver,
     this.documentId,
     this.attachment,
-    this.file,
-  );
+    this.file, {
+    super.key,
+  }) : inbox = null;
+  AttachmentPreview.inbox(this.driver, InboxFile source, this.file, {super.key})
+    : inbox = source,
+      attachment = source.attachment,
+      documentId = null;
   final VaultDriver driver;
-  final String documentId;
+  final String? documentId;
+  final InboxFile? inbox;
   final Attachment attachment;
   final File file;
   @override
-  State<_AttachmentPreview> createState() => _AttachmentPreviewState();
+  State<AttachmentPreview> createState() => _AttachmentPreviewState();
 }
 
-class _AttachmentPreviewState extends State<_AttachmentPreview> {
+class _AttachmentPreviewState extends State<AttachmentPreview> {
   late Attachment _attachment = widget.attachment;
   String? _error;
   bool _busy = false;
@@ -1485,8 +1535,9 @@ class _AttachmentPreviewState extends State<_AttachmentPreview> {
   Future<void> menu() async {
     final action = await choices(context, _attachment.label, [
       'Rename',
+      if (widget.inbox != null) 'Organize',
       'Export',
-      'Remove',
+      widget.inbox == null ? 'Remove' : 'Delete',
     ], (item) => item);
     if (!mounted || action == null || _busy) return;
     setState(() {
@@ -1500,17 +1551,33 @@ class _AttachmentPreviewState extends State<_AttachmentPreview> {
             CupertinoPageRoute(builder: (_) => _RenamePage(_attachment.label)),
           );
           if (label == null || !mounted) return;
-          await widget.driver.rename(widget.documentId, _attachment, label);
-          if (mounted) {
-            final doc = widget.driver.documents.firstWhere(
-              (doc) => doc.id == widget.documentId,
+          final driver = widget.driver;
+          if (widget.inbox case final item?) {
+            final current = driver.inbox.firstWhere(
+              (file) => file.id == item.id,
             );
-            setState(
-              () => _attachment = doc.attachments.firstWhere(
-                (item) => item.id == _attachment.id,
-              ),
-            );
+            await driver.renameInbox(current, label);
+            if (mounted)
+              setState(
+                () => _attachment = driver.inbox
+                    .firstWhere((file) => file.id == item.id)
+                    .attachment,
+              );
+          } else {
+            await driver.rename(widget.documentId!, _attachment, label);
+            if (mounted) {
+              final doc = driver.documents.firstWhere(
+                (doc) => doc.id == widget.documentId,
+              );
+              setState(
+                () => _attachment = doc.attachments.firstWhere(
+                  (item) => item.id == _attachment.id,
+                ),
+              );
+            }
           }
+        case 'Organize':
+          Navigator.pop(context, true);
         case 'Export':
           if (await confirm(
                 context,
@@ -1530,15 +1597,24 @@ class _AttachmentPreviewState extends State<_AttachmentPreview> {
               origin: origin,
             );
           }
-        case 'Remove':
+        case 'Remove' || 'Delete':
           if (await confirm(
                 context,
-                'Remove attachment?',
+                widget.inbox == null
+                    ? 'Remove attachment?'
+                    : 'Delete Inbox file?',
                 'This permanently removes the stored copy.',
-                'Remove',
+                action,
               ) &&
               mounted) {
-            await widget.driver.remove(widget.documentId, _attachment.id);
+            if (widget.inbox case final item?) {
+              final file = widget.driver.inbox.firstWhere(
+                (file) => file.id == item.id,
+              );
+              await widget.driver.deleteInbox(file);
+            } else {
+              await widget.driver.remove(widget.documentId!, _attachment.id);
+            }
             if (mounted) Navigator.pop(context);
           }
       }
@@ -1576,7 +1652,7 @@ class _AttachmentPreviewState extends State<_AttachmentPreview> {
             if (_busy) const CupertinoActivityIndicator(),
             if (_error case final error?)
               Padding(padding: pagePadding, child: ErrorText(error)),
-            if (_attachment.dimensions != null)
+            if (_attachment.dimensions != null || widget.inbox != null)
               Padding(
                 padding: const EdgeInsets.all(8),
                 child: Text(

@@ -65,3 +65,29 @@ All errors use `{error: {code}}`.
 | 413 | `body_too_large` |
 | 429 | `rate_limited` |
 | 503 | `passkey_configuration`, `upload_interrupted`, `service_unavailable` |
+
+## Auto Import
+
+The Inbox is account-wide. Signed-in clients use the regular bearer session to read and organize finalized imports. An Android worker uses the separate `Authorization: Import <token>` scheme, exclusively on the upload routes. The opaque credentials are hashed at rest in the service, bound to an account, device ID, active import key and issuing session, and expire within 30 days or at session expiry, whichever comes first. Re-enrollment replaces the previous credential for that device. Signing out revokes credentials issued by that session. Account owners can revoke their other enrolled devices.
+
+| Method and path | Request and response |
+| --- | --- |
+| GET `/imports/keys` or `/imports/keys/{id}` | Active or named key envelope. Returns `{key: {id, envelope, version}}`, or `{key: null}`. |
+| POST `/imports/keys` | `{id, envelope, previous}`. Use `null` for initial enrollment. Rotation requires the current key ID. Older envelopes remain readable. |
+| GET `/imports/devices` | `{items: [{id, expiresAt}]}` for enrolled devices with valid sessions and credentials. |
+| POST `/imports/devices` | `{id, keyId}` returns `{token, expiresAt}`. |
+| DELETE `/imports/devices/{id}` | Revokes the device credential. |
+| POST `/imports/uploads` | Worker only. Reserve with `{id, keyId, bytes, metadata, sealedKey}`. The import ID is the retry identity. |
+| GET `/imports/uploads/{id}` | Worker only. Returns `{state, uploaded}` for that device’s own import. Finished rows continue returning `committed` after organization or deletion. |
+| PUT `/imports/uploads/{id}/upload` | Worker only. Known-length ciphertext with `Content-Type: application/octet-stream`. |
+| POST `/imports/uploads/{id}/commit` | Worker only. Confirms the private object exists with the expected length and finalizes the Inbox row. |
+| GET `/imports` | Returns `{items, count, next}`, newest finalized first. Supply `limit` (1–50) and the opaque `after` cursor. |
+| GET `/imports/{id}` | Reads a finalized Inbox row `{id, keyId, version, metadata, sealedKey, bytes, revision, finalizedAt}`. |
+| GET `/imports/{id}/download` | Streams the encrypted file after ownership and length checks. |
+| PATCH `/imports/{id}` | `{metadata, expectedRevision}` renames the encrypted label, returning the updated row. |
+| DELETE `/imports/{id}` | `{expectedRevision}` removes the Inbox item and queues object cleanup. |
+| POST `/imports/organize` | `{id, documentId, expectedRevision, details, wrappedKey?, items: [{id, revision, metadata, wrappedKey}]}`. Set the document revision to zero and include its wrapped key when creating it. Returns `{documentId}`. |
+
+Use one to 25 unique imports per organization request. The transaction checks all import revisions and the destination document revision, moves the existing object references, and writes an operation receipt. Retry an uncertain response with the same operation ID and payload. For files organized from imports, attachment rows carry `importKeyId` for immutable file authentication. Names, sizes in plaintext, labels and MIME types remain inside encrypted metadata.
+
+Import reservations use the same one-hour expiry and storage quotas as manual attachments. Retry an expired reservation with the same import ID after reconciliation. A stale key or a revoked upload credential returns `401 import_auth_required`. A changed or already organized import can return `409 import_changed`. Missing finalized objects produce `409 object_missing` during download or organization so the application can retain the Inbox entry. The scheduled reconciler expires reservations, removes objects queued for deletion and sweeps old orphan objects, checking live references in both record types before removal. A missing finalized object requires operator investigation.

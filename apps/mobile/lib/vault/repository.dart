@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:sodium/sodium_sumo.dart';
 
@@ -8,7 +9,11 @@ import 'api.dart';
 import 'crypto.dart';
 import 'driver.dart';
 import 'models.dart';
+import 'import_crypto.dart';
+import 'import_models.dart';
 import 'platform.dart';
+
+part 'import_repository.dart';
 
 class VaultRepository {
   VaultRepository(
@@ -31,6 +36,10 @@ class VaultRepository {
   final _selections = Map<SelectedAttachment, _Pending>.identity();
   final _previews = <String, File>{};
   (String, Json)? _create;
+  final _inboxRows = <String, Json>{};
+  final _importKeyRows = <String, Json>{};
+  (String, Json)? _organizing;
+  bool _organizationActive = false;
   bool _closed = false;
 
   void checkOpen() {
@@ -48,6 +57,9 @@ class VaultRepository {
     _attachmentRows.clear();
     _selections.clear();
     _create = null;
+    _inboxRows.clear();
+    _importKeyRows.clear();
+    _organizing = null;
     for (final control in _aborts.values) {
       control.interrupt();
     }
@@ -139,6 +151,10 @@ class VaultRepository {
       row['metadata'] as String,
       context.aad('attachment-metadata'),
     );
+    return _attachmentFromMetadata(id, row['revision'] as int, metadata);
+  }
+
+  Attachment _attachmentFromMetadata(String id, int revision, Json metadata) {
     final kind = FileKind.values.firstWhere(
       (kind) => kind.mime == metadata['mime'],
     );
@@ -155,7 +171,7 @@ class VaultRepository {
       kind: kind,
       size: metadata['size'] as int,
       dimensions: dimensions,
-      revision: row['revision'] as int,
+      revision: revision,
     );
   }
 
@@ -539,15 +555,32 @@ class VaultRepository {
     } finally {
       key.dispose();
     }
+    final importKey = row['importKeyId'] as String?;
+    return _previewFile(
+      'documents/$doc/attachments/${attachment.id}/download',
+      attachment,
+      fileKey,
+      context,
+      fileAad: importKey == null
+          ? null
+          : ImportContext(account, attachment.id, importKey).aad('import-file'),
+    );
+  }
+
+  Future<File> _previewFile(
+    String route,
+    Attachment attachment,
+    SecureKey fileKey,
+    CryptoContext context, {
+    Uint8List? fileAad,
+  }) async {
     File? partial;
     try {
       final directory = await device.previews();
       checkOpen();
       final stem = '${directory.path}/${crypto.id()}';
       partial = File('$stem.partial');
-      final response = await api.download(
-        'documents/$doc/attachments/${attachment.id}/download',
-      );
+      final response = await api.download(route);
       await crypto.decryptFile(
         response.timeout(const Duration(seconds: 25)),
         partial,
@@ -555,6 +588,7 @@ class VaultRepository {
         context,
         attachment,
         checkOpen,
+        fileAad: fileAad,
       );
       checkOpen();
       final verified = await partial.rename(

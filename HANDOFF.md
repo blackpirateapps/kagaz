@@ -48,3 +48,11 @@ Verify signup, passkey association, and attachment upload and preview on a physi
 Verify the editor with TalkBack and VoiceOver on physical devices, including masked-field announcements, keyboard navigation, and the app switcher after revealing a value.
 
 Verify copying into another app and uploading a JPEG and a PNG from the Android system picker using the signed artifact. Check that the dimensions still appear after reopening the vault.
+
+## Auto Import and Inbox
+
+- Android watches user-selected folders through SAF and runs periodic and on-demand WorkManager scans with a durable SQLite queue. Discovery works offline. Uploads use a restricted, Keystore-protected device credential and an authenticated public key so the worker can encrypt while the vault is locked. Originals are retained.
+- The account Inbox supports finalized file previews, rename and delete, multi-selection, and organization into new or existing documents. A single revision-checked transaction moves encrypted object references and rewraps file keys without rewriting R2. Key rotation retains old encrypted key envelopes. The mobile app keeps Inbox access on iOS.
+- Apply `0003_auto_import.sql` in staging before deploying the updated Worker. [Deployment and Android setup](docs/setup.md#automatic-folder-import), [API](docs/api.md#auto-import), [security design](docs/auto-import-design.md), [wire format](docs/crypto-format.md#automatic-imports-format-1)
+- Local verification passed 32 Flutter tests, Android JVM encryption tests and release Kotlin compilation, and the Worker integration suite with two migration passes against local libSQL and emulated R2. Staging health returned `{"ok":true}` from the existing deployment. The reference screens were rendered in light and dark at three sizes. The repository’s workflow builds signed APKs after the push.
+- Staging migration and deployment, physical-device background execution, persistent URI grants and Keystore checks, reboot, second-device recovery, and TalkBack and VoiceOver acceptance are pending. [Verification steps](docs/verification.md#auto-import)

@@ -20,6 +20,7 @@ import java.util.concurrent.Executors
 
 class MainActivity : FlutterFragmentActivity() {
     private val io = Executors.newSingleThreadExecutor()
+    private var importChannel: ImportChannel? = null
     private var picker: MethodChannel.Result? = null
     private var selection: Pair<String, Uri>? = null
     private var reader: InputStream? = null
@@ -31,6 +32,9 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        importChannel = ImportChannel(this,
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.blackpirate.kagaz/auto-import")
+        ).also { it.register() }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.blackpirate.kagaz/device")
             .setMethodCallHandler { call, result ->
                 if (call.method == "pick") {
@@ -123,6 +127,7 @@ class MainActivity : FlutterFragmentActivity() {
     @Deprecated("Flutter plugins and the system picker deliver results through this callback.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (importChannel?.activityResult(requestCode, resultCode, data) == true) return
         if (requestCode != PICK_FILE) return
         val result = picker ?: return
         picker = null
@@ -176,7 +181,20 @@ class MainActivity : FlutterFragmentActivity() {
         active?.close()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(ImportChannel.NOTIFICATION_LAUNCH, false)) {
+            importChannel?.channel?.invokeMethod("lock", null)
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        importChannel?.permissionResult(requestCode, grantResults)
+    }
+
     override fun onDestroy() {
+        importChannel?.close()
         io.execute { runCatching { closeReader() }; selection = null }
         io.shutdown()
         super.onDestroy()

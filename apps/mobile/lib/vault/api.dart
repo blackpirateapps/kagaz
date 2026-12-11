@@ -160,6 +160,8 @@ class VaultApi {
       'fresh_passkey_required' => 'Verify with your passkey again and retry.',
       'rate_limited' => 'Too many attempts. Wait a few minutes and try again.',
       'revision_conflict' => 'This item changed on another device. Review the latest version before retrying.',
+      'import_changed' =>
+        'An Inbox file changed. Refresh the Inbox and review your selection.',
       'not_found' => 'This item is no longer available.',
       'last_passkey' => 'Add a backup passkey before removing this passkey.',
       'passkey_limit' || 'passkey_limit_or_duplicate' =>

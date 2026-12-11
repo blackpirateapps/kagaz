@@ -523,3 +523,105 @@ Future<T?> choices<T>(
     ),
   ),
 );
+
+String fileCount(int count) => '$count ${count == 1 ? 'file' : 'files'}';
+
+class CountBadge extends StatelessWidget {
+  const CountBadge(this.count, {super.key});
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context);
+    return Semantics(
+      label: fileCount(count),
+      child: ExcludeSemantics(
+        child: Container(
+          constraints: const BoxConstraints(minWidth: 22, minHeight: 22),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: p.blue,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Text(
+            count > 99 ? '99+' : '$count',
+            textScaler: MediaQuery.textScalerOf(context)
+                .clamp(maxScaleFactor: 1.3),
+            style: TextStyle(
+              color: p.dark ? p.canvas : CupertinoColors.white,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class InboxEntry extends StatelessWidget {
+  const InboxEntry({super.key, required this.count, required this.onTap});
+  final int count;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: Color.lerp(p.surface, p.blueTint, .6),
+            borderRadius: BorderRadius.circular(13),
+          ),
+          child: VaultRow(
+            title: 'Inbox',
+            subtitle: count == 0
+                ? 'No files to organize'
+                : '${fileCount(count)} to organize',
+            leading: const IconTile(
+              CupertinoIcons.tray,
+              TileTone.violet,
+              size: 48,
+            ),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (count > 0) ...[
+                  ExcludeSemantics(child: CountBadge(count)),
+                  const SizedBox(width: 10),
+                ],
+                Icon(CupertinoIcons.chevron_right, color: p.chevron, size: 16),
+              ],
+            ),
+            onTap: onTap,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class FeatureTitle extends StatelessWidget {
+  const FeatureTitle(this.title, {super.key});
+  final String title;
+  @override
+  Widget build(BuildContext context) => Semantics(
+    header: true,
+    child: Text(
+      title,
+      style: TextStyle(
+        fontSize: 35,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -1.2,
+        color: Palette(context).label,
+      ),
+    ),
+  );
+}

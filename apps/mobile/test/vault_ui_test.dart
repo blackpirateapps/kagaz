@@ -11,6 +11,7 @@ import 'package:kagaz/ui/app.dart';
 import 'package:kagaz/ui/design.dart';
 import 'package:kagaz/vault/driver.dart';
 import 'package:kagaz/vault/models.dart';
+import 'package:kagaz/vault/import_models.dart';
 
 class _SyntheticVault extends VaultDriver {
   @override
@@ -209,6 +210,107 @@ class _SyntheticVault extends VaultDriver {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _ImportVault extends _SyntheticVault {
+  _ImportVault({this.supportsAutoImport = true, bool populated = true}) {
+    if (populated) {
+      files.addAll([
+        _example('1', 'Electricity bill.pdf', FileKind.pdf, 245760),
+        _example('2', 'Scan_001.jpg', FileKind.jpeg, 1258291, (
+          width: 2480,
+          height: 3508,
+        )),
+        _example('3', 'Insurance.pdf', FileKind.pdf, 839680),
+      ]);
+    }
+  }
+
+  static InboxFile _example(
+    String id,
+    String name,
+    FileKind kind,
+    int size, [
+    ImageDimensions? dimensions,
+  ]) => InboxFile(
+    Attachment(
+      id: 'import$id',
+      filename: name,
+      label: name,
+      kind: kind,
+      size: size,
+      dimensions: dimensions,
+    ),
+    DateTime.utc(2025, 12, 10, 11, 9),
+  );
+
+  final files = <InboxFile>[];
+  @override
+  final bool supportsAutoImport;
+  @override
+  bool inboxLoading = false;
+  bool failOrganization = false;
+  @override
+  List<InboxFile> get inbox => files;
+  @override
+  int get inboxCount => files.length;
+  @override
+  AutoImportStatus autoImport = AutoImportStatus(
+    enabled: true,
+    lastScan: DateTime.utc(2025, 12, 10, 11, 9),
+    scanSucceeded: true,
+    folders: const [WatchedFolder('folder', 'Documents/Kagaz', false, false)],
+  );
+  final requests = <String>[];
+
+  @override
+  Future<void> autoImportAction(
+    String command, [
+    Map<String, Object?> args = const {},
+  ]) async {
+    requests.add(command);
+    if (command == 'folder') {
+      throw const VaultException(
+        'Folder access is required.',
+        code: 'permission',
+      );
+    }
+    if (command == 'configure' && args['key'] == 'enabled') {
+      autoImport = AutoImportStatus(
+        enabled: args['value'] == true,
+        folders: autoImport.folders,
+      );
+      notifyListeners();
+    }
+  }
+
+  @override
+  Future<VaultDocument> organizeInbox(
+    List<InboxFile> files,
+    VaultDocument document,
+  ) async {
+    if (failOrganization) {
+      failOrganization = false;
+      throw const VaultException('Upload interrupted. Try again.');
+    }
+    final stored = VaultDocument(
+      id: document.id.isEmpty ? 'new-import-document' : document.id,
+      title: document.title,
+      category: document.category,
+      style: document.style,
+      fields: document.fields,
+      revision: document.revision + 1,
+      attachments: [
+        ...document.attachments,
+        ...files.map((file) => file.attachment),
+      ],
+    );
+    _docs.removeWhere((doc) => doc.id == stored.id);
+    _docs.add(stored);
+    this.files.removeWhere((file) => files.contains(file));
+    notifyListeners();
+    return stored;
+  }
 }
 
 final _screen = GlobalKey();
@@ -830,4 +932,214 @@ void main() {
       expect(saved.revision, 3);
     },
   );
+
+  testWidgets(
+    'Inbox entry stays outside filters, and selection uses stable IDs',
+    (tester) async {
+      final vault = _ImportVault();
+      final semantics = tester.ensureSemantics();
+      await _show(tester, vault);
+      await _tapText(tester, 'Forms');
+      expect(find.text('3 files to organize'), findsOneWidget);
+      await _tapText(tester, '3 files to organize');
+      expect(find.text('3 files · Encrypted & uploaded'), findsOneWidget);
+      expect(find.textContaining('2480 × 3508'), findsOneWidget);
+      expect(find.text('Vault').hitTestable(), findsWidgets);
+      await tester.longPress(find.text('Electricity bill.pdf'));
+      await tester.pumpAndSettle();
+      expect(find.text('1 selected'), findsOneWidget);
+      await _tapText(tester, 'Scan_001.jpg');
+      expect(find.text('2 selected'), findsOneWidget);
+      expect(find.bySemanticsLabel('2 selected'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Inbox actions'));
+      await tester.pumpAndSettle();
+      await _tapText(tester, 'Select All');
+      expect(find.text('3 selected'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Inbox actions'));
+      await tester.pumpAndSettle();
+      await _tapText(tester, 'Clear Selection');
+      expect(find.text('0 selected'), findsOneWidget);
+      await _tapText(tester, 'Cancel');
+      await _tapText(tester, 'Organize');
+      expect(find.text('0 selected'), findsOneWidget);
+      semantics.dispose();
+    },
+  );
+
+  testWidgets('Inbox shows loading, empty, and Android-only settings states', (
+    tester,
+  ) async {
+    final vault = _ImportVault(supportsAutoImport: false, populated: false);
+    await _show(tester, vault);
+    await _tapText(tester, 'No files to organize');
+    vault.inboxLoading = true;
+    vault.notifyListeners();
+    await tester.pump();
+    expect(find.byType(CupertinoActivityIndicator), findsOneWidget);
+    vault.inboxLoading = false;
+    vault.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.text('You’re all caught up'), findsOneWidget);
+    expect(find.text('Organize'), findsNothing);
+    await _tapText(tester, 'Manage Auto Import');
+    expect(
+      find.text('Folder monitoring is available on Android'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+    'organizes through the document form and existing picker after cancellation and retry',
+    (tester) async {
+      final vault = _ImportVault();
+      await _show(tester, vault);
+      await _tapText(tester, '3 files to organize');
+      await _tapText(tester, 'Organize');
+      await _tapText(tester, 'Electricity bill.pdf');
+      await _tapText(tester, 'Scan_001.jpg');
+      await _tapText(tester, 'Organize');
+      expect(find.text('Organize 2 files'), findsOneWidget);
+      await _tapText(tester, 'Create new document');
+      expect(find.text('Inbox attachments'), findsOneWidget);
+      expect(find.text('Scan_001.jpg'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(vault.inboxCount, 3);
+      expect(find.text('2 selected'), findsOneWidget);
+      await _tapText(tester, 'Organize');
+      await _tapText(tester, 'Create new document');
+      await tester.enterText(
+        find.widgetWithText(CupertinoTextField, 'Document title'),
+        'Utilities',
+      );
+      await _tapText(tester, 'Save');
+      expect(find.text('2 files added to Utilities'), findsOneWidget);
+      expect(vault.inboxCount, 1);
+      await _tapText(tester, 'Organize');
+      await _tapText(tester, 'Insurance.pdf');
+      await _tapText(tester, 'Organize');
+      await _tapText(tester, 'Attach to existing document');
+      await tester.enterText(
+        find.byType(CupertinoSearchTextField).last,
+        'Aadhaar',
+      );
+      await _tapText(tester, 'Aadhaar Card');
+      vault.failOrganization = true;
+      await _tapText(tester, 'Attach');
+      expect(find.text('Upload interrupted. Try again.'), findsOneWidget);
+      expect(vault.inboxCount, 1);
+      await _tapText(tester, 'Aadhaar Card');
+      await _tapText(tester, 'Attach');
+      expect(find.text('1 file added to Aadhaar Card'), findsOneWidget);
+      expect(vault.inboxCount, 0);
+      expect(
+        vault.documents
+            .firstWhere((doc) => doc.id == 'aadhaar')
+            .attachments
+            .length,
+        5,
+      );
+    },
+  );
+
+  testWidgets('Auto Import permission recovery, opt-in and paused state', (
+    tester,
+  ) async {
+    final vault = _ImportVault()
+      ..autoImport = const AutoImportStatus(
+        folders: [WatchedFolder('folder', 'Documents/Kagaz', false, true)],
+        activity: 'permission',
+      );
+    final semantics = tester.ensureSemantics();
+    await _show(tester, vault);
+    await _tapText(tester, 'Settings');
+    await _tapText(tester, 'Auto Import');
+    await tester.tap(find.bySemanticsLabel('Reconnect folder'));
+    await tester.pumpAndSettle();
+    expect(find.text('Folder access is required.'), findsOneWidget);
+    await tester.tap(find.byType(CupertinoSwitch).hitTestable().first);
+    await tester.pumpAndSettle();
+    expect(find.text('Enable automatic uploads?'), findsOneWidget);
+    await _tapText(tester, 'Enable');
+    expect(vault.autoImport.enabled, isTrue);
+    await tester.tap(find.byType(CupertinoSwitch).hitTestable().first);
+    await tester.pumpAndSettle();
+    expect(vault.autoImport.enabled, isFalse);
+    semantics.dispose();
+  });
+
+  for (final (width, height) in [(390, 844), (360, 800), (320, 600)]) {
+    for (final theme in [Appearance.light, Appearance.dark]) {
+      testWidgets(
+        'auto import reference screens ${theme.name} ${width}x$height',
+        (tester) async {
+          final vault = _ImportVault()..appearance = theme;
+          if (width == 320) {
+            tester.platformDispatcher.textScaleFactorTestValue = 2;
+            addTearDown(
+              tester.platformDispatcher.clearTextScaleFactorTestValue,
+            );
+          }
+          await _show(
+            tester,
+            vault,
+            size: Size(width.toDouble(), height.toDouble()),
+          );
+          final tag = '${theme.name}-${width}x$height';
+          await _capture(tester, 'import-vault-$tag');
+          if (width == 320) {
+            await tester.drag(
+              find.byType(CustomScrollView).hitTestable().first,
+              const Offset(0, -180),
+            );
+            await tester.pumpAndSettle();
+          }
+          await _tapText(tester, '3 files to organize');
+          await _capture(tester, 'import-inbox-$tag');
+          await _tapText(tester, 'Organize');
+          if (width == 320) {
+            await tester.scrollUntilVisible(
+              find.text('Electricity bill.pdf'),
+              85,
+              scrollable: find.descendant(
+                of: find.byKey(const Key('inbox-scroll')),
+                matching: find.byType(Scrollable),
+              ),
+            );
+            await tester.pumpAndSettle();
+          }
+          await _tapText(tester, 'Electricity bill.pdf');
+          if (width != 320) {
+            await _tapText(tester, 'Scan_001.jpg');
+          }
+          await _tapText(tester, 'Organize');
+          expect(
+            find.textContaining(
+              'Organize ${width == 320 ? '1 file' : '2 files'}',
+            ),
+            findsOneWidget,
+          );
+          await _capture(tester, 'import-organize-$tag');
+          await tester.tapAt(const Offset(8, 55));
+          await tester.pumpAndSettle();
+          await _tapText(tester, 'Settings');
+          if (width == 320) {
+            await tester.scrollUntilVisible(
+              find.text('Auto Import'),
+              85,
+              scrollable: find.descendant(
+                of: find.byKey(const Key('settings-scroll')),
+                matching: find.byType(Scrollable),
+              ),
+            );
+            await tester.pumpAndSettle();
+          }
+          await _tapText(tester, 'Auto Import');
+          expect(find.text('Automatic uploads'), findsOneWidget);
+          await _capture(tester, 'import-settings-$tag');
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
 }

@@ -371,7 +371,8 @@ void validatePassword(String password, String confirmation) {
 }
 
 class Settings extends StatefulWidget {
-  const Settings({super.key, required this.driver});
+  const Settings({super.key, required this.driver, this.openAutoImport});
+  final VoidCallback? openAutoImport;
   final VaultDriver driver;
   @override
   State<Settings> createState() => _SettingsState();
@@ -407,6 +408,7 @@ class _SettingsState extends State<Settings> {
         child: SafeArea(
           bottom: false,
           child: ListView(
+            key: const Key('settings-scroll'),
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 30),
             children: [
               Semantics(
@@ -454,6 +456,17 @@ class _SettingsState extends State<Settings> {
               const SizedBox(height: 7),
               Group(
                 children: [
+                  if (widget.openAutoImport != null)
+                    VaultRow(
+                      title: 'Auto Import',
+                      subtitle: 'Watched folders and automatic uploads',
+                      leading: const IconTile(
+                        CupertinoIcons.cloud_upload,
+                        TileTone.blue,
+                        size: 38,
+                      ),
+                      onTap: widget.openAutoImport,
+                    ),
                   VaultRow(
                     title: 'Change Vault Password',
                     onTap: () => Navigator.of(context).push(

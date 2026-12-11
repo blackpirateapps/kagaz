@@ -5,8 +5,10 @@ import 'package:flutter/services.dart';
 
 import '../vault/driver.dart';
 import 'account.dart';
+import 'auto_import.dart';
 import 'design.dart';
 import 'documents.dart';
+import 'inbox.dart';
 
 class KagazApp extends StatefulWidget {
   const KagazApp({
@@ -72,6 +74,12 @@ class _KagazAppState extends State<KagazApp> with WidgetsBindingObserver {
     };
     return CupertinoApp(
       title: 'Kagaz',
+      localizationsDelegates: GlobalCupertinoLocalizations.delegates,
+      supportedLocales: [
+        const Locale('en'),
+        for (final language in kCupertinoSupportedLanguages)
+          if (language != 'en') Locale(language),
+      ],
       navigatorKey: _navigation,
       theme: Palette.theme.copyWith(brightness: brightness),
       debugShowCheckedModeBanner: false,
@@ -122,99 +130,182 @@ class _VaultHome extends StatefulWidget {
 
 class _VaultHomeState extends State<_VaultHome> {
   int _tab = 0;
+  bool _autoImport = false, _inboxFromVault = false;
+
+  void _openAutoImport() => setState(() {
+    _autoImport = true;
+    _tab = 2;
+  });
+
+  void _switchTab(int tab) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _tab = tab;
+      _inboxFromVault = false;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = Palette(context);
-    return CupertinoPageScaffold(
-      backgroundColor: p.canvas,
-      child: Column(
-        children: [
-          Expanded(
-            child: IndexedStack(
-              index: _tab,
-              children: [
-                VaultList(driver: widget.driver),
-                Settings(driver: widget.driver),
-              ],
+    return PopScope(
+      canPop: !(_tab == 2 && _autoImport) && !(_tab == 1 && _inboxFromVault),
+      onPopInvokedWithResult: (popped, _) {
+        if (popped) return;
+        if (_tab == 2 && _autoImport) {
+          setState(() => _autoImport = false);
+        } else if (_tab == 1 && _inboxFromVault) {
+          _switchTab(0);
+        }
+      },
+      child: CupertinoPageScaffold(
+        backgroundColor: p.canvas,
+        child: Column(
+          children: [
+            Expanded(
+              child: IndexedStack(
+                index: _tab,
+                children: [
+                  VaultList(
+                    driver: widget.driver,
+                    openInbox: () {
+                      FocusManager.instance.primaryFocus?.unfocus();
+                      setState(() {
+                        _tab = 1;
+                        _inboxFromVault = true;
+                      });
+                    },
+                  ),
+                  InboxScreen(
+                    driver: widget.driver,
+                    active: _tab == 1,
+                    openSettings: _openAutoImport,
+                    backToVault: _inboxFromVault ? () => _switchTab(0) : null,
+                  ),
+                  IndexedStack(
+                    index: _autoImport ? 1 : 0,
+                    children: [
+                      Settings(
+                        driver: widget.driver,
+                        openAutoImport: _openAutoImport,
+                      ),
+                      AutoImportScreen(
+                        driver: widget.driver,
+                        active: _tab == 2 && _autoImport,
+                        back: () => setState(() => _autoImport = false),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: p.tab,
-              border: Border(
-                top: BorderSide(
-                  color: p.separator,
-                  width: 1 / MediaQuery.devicePixelRatioOf(context),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: p.tab,
+                border: Border(
+                  top: BorderSide(
+                    color: p.separator,
+                    width: 1 / MediaQuery.devicePixelRatioOf(context),
+                  ),
+                ),
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(16),
                 ),
               ),
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(16),
-              ),
-            ),
-            child: SafeArea(
-              top: false,
-              minimum: const EdgeInsets.fromLTRB(21, 5, 21, 5),
-              child: Row(
-                children: [
-                  for (final (index, icon, selectedIcon, label) in [
-                    (0, CupertinoIcons.lock, CupertinoIcons.lock_fill, 'Vault'),
-                    (
-                      1,
-                      CupertinoIcons.gear_alt,
-                      CupertinoIcons.gear_alt_fill,
-                      'Settings',
-                    ),
-                  ])
-                    Expanded(
-                      child: Semantics(
-                        selected: _tab == index,
-                        child: CupertinoButton(
-                          padding: EdgeInsets.zero,
-                          minimumSize: const Size.fromHeight(48),
-                          onPressed: () {
-                            FocusManager.instance.primaryFocus?.unfocus();
-                            setState(() => _tab = index);
-                          },
-                          child: Container(
-                            constraints: const BoxConstraints(minHeight: 48),
-                            width: double.infinity,
-                            padding: const EdgeInsets.symmetric(vertical: 3),
-                            decoration: BoxDecoration(
-                              color: _tab == index
-                                  ? p.blueTint
-                                  : const Color(0x00000000),
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  _tab == index ? selectedIcon : icon,
-                                  size: 25,
-                                  color: _tab == index ? p.blue : p.secondary,
-                                ),
-                                Text(
-                                  label,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: _tab == index
-                                        ? FontWeight.w700
-                                        : FontWeight.w400,
-                                    color: _tab == index ? p.blue : p.secondary,
+              child: SafeArea(
+                top: false,
+                minimum: const EdgeInsets.fromLTRB(21, 5, 21, 5),
+                child: Row(
+                  children: [
+                    for (final (index, icon, selectedIcon, label) in [
+                      (
+                        0,
+                        CupertinoIcons.lock,
+                        CupertinoIcons.lock_fill,
+                        'Vault',
+                      ),
+                      (
+                        1,
+                        CupertinoIcons.tray,
+                        CupertinoIcons.tray_fill,
+                        'Inbox',
+                      ),
+                      (
+                        2,
+                        CupertinoIcons.gear_alt,
+                        CupertinoIcons.gear_alt_fill,
+                        'Settings',
+                      ),
+                    ])
+                      Expanded(
+                        child: Semantics(
+                          selected: _tab == index,
+                          child: CupertinoButton(
+                            padding: EdgeInsets.zero,
+                            minimumSize: const Size.fromHeight(48),
+                            onPressed: () => _switchTab(index),
+                            child: Container(
+                              constraints: const BoxConstraints(minHeight: 48),
+                              width:
+                                  MediaQuery.textScalerOf(context).scale(12) >
+                                      17
+                                  ? double.infinity
+                                  : 82,
+                              padding: const EdgeInsets.symmetric(vertical: 3),
+                              decoration: BoxDecoration(
+                                color: _tab == index
+                                    ? p.blueTint
+                                    : const Color(0x00000000),
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Stack(
+                                    clipBehavior: Clip.none,
+                                    children: [
+                                      Icon(
+                                        _tab == index ? selectedIcon : icon,
+                                        size: 25,
+                                        color: _tab == index
+                                            ? p.blue
+                                            : p.secondary,
+                                      ),
+                                      if (index == 1 &&
+                                          widget.driver.inboxCount > 0)
+                                        PositionedDirectional(
+                                          end: -20,
+                                          top: -6,
+                                          child: CountBadge(
+                                            widget.driver.inboxCount,
+                                          ),
+                                        ),
+                                    ],
                                   ),
-                                ),
-                              ],
+                                  Text(
+                                    label,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: _tab == index
+                                          ? FontWeight.w700
+                                          : FontWeight.w400,
+                                      color: _tab == index
+                                          ? p.blue
+                                          : p.secondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

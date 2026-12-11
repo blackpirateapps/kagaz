@@ -1,0 +1,397 @@
+package app.blackpirate.kagaz
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.Worker
+import androidx.work.WorkerParameters
+import org.json.JSONObject
+import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.net.URI
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
+import javax.net.ssl.HttpsURLConnection
+import kotlin.concurrent.withLock
+import kotlin.random.Random
+
+internal object ImportWork {
+    val mutex = ReentrantLock()
+    val epoch = AtomicLong()
+    val request = AtomicReference<HttpsURLConnection?>()
+
+    fun interrupt() {
+        epoch.incrementAndGet()
+        request.get()?.disconnect()
+    }
+    private const val periodic = "kagaz-auto-import-periodic"
+    private const val manual = "kagaz-auto-import-scan"
+    private const val uploads = "kagaz-auto-import-upload"
+
+    fun schedule(context: Context, preferences: JSONObject) {
+        if (!preferences.optBoolean("enabled")) {
+            cancel(context)
+            return
+        }
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(periodic,
+            ExistingPeriodicWorkPolicy.UPDATE, PeriodicWorkRequestBuilder<ImportScanWorker>(
+                preferences.optInt("minutes", 15).toLong(), TimeUnit.MINUTES)
+                .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build()).build())
+        scan(context)
+    }
+
+    fun scan(context: Context) {
+        WorkManager.getInstance(context).enqueueUniqueWork(manual, ExistingWorkPolicy.KEEP,
+            OneTimeWorkRequestBuilder<ImportScanWorker>()
+                .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build()).build())
+    }
+
+    fun upload(context: Context, wifi: Boolean, replace: Boolean = false) {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(if (wifi) NetworkType.UNMETERED else NetworkType.CONNECTED)
+            .setRequiresBatteryNotLow(true).build()
+        WorkManager.getInstance(context).enqueueUniqueWork(uploads,
+            if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
+            OneTimeWorkRequestBuilder<ImportUploadWorker>()
+                .setInitialDelay(ImportStore.STABILITY_MILLIS, TimeUnit.MILLISECONDS)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .setConstraints(constraints).build())
+    }
+
+    fun cancel(context: Context) {
+        val manager = WorkManager.getInstance(context)
+        listOf(periodic, manual, uploads).forEach(manager::cancelUniqueWork)
+    }
+
+    fun connected(context: Context, wifi: Boolean): Boolean {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        val capabilities = manager?.getNetworkCapabilities(manager.activeNetwork) ?: return false
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            (!wifi || (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)))
+    }
+}
+
+class ImportScanWorker(context: Context, parameters: WorkerParameters) : Worker(context, parameters) {
+    override fun doWork(): Result = ImportWork.mutex.withLock {
+        val epoch = ImportWork.epoch.get()
+        val check = { if (isStopped || epoch != ImportWork.epoch.get()) throw ImportFailure("paused") }
+        try {
+            ImportStore(applicationContext).use { store ->
+                val prefs = store.preferences()
+                if (!prefs.optBoolean("enabled")) return Result.success()
+                val provider = ImportFolders(applicationContext.contentResolver)
+                val started = System.currentTimeMillis()
+                var success = true
+                store.set("activity", "scanning")
+                try {
+                    for (folder in store.folderList().filterNot { it.paused }) {
+                        check()
+                        try {
+                            provider.scan(folder.uri, prefs.optBoolean("recursive", true), check) { source ->
+                                val type = typeHint(source)
+                                if (type == null || type in ImportStore.types(prefs)) {
+                                    store.observe(folder, source, "waiting", started)
+                                }
+                            }
+                            store.deny(folder.id, false)
+                        } catch (_: SecurityException) {
+                            success = false
+                            store.deny(folder.id, true)
+                        } catch (failure: ImportFailure) {
+                            if (failure.code != "permission") throw failure
+                            success = false
+                            store.deny(folder.id, true)
+                        } catch (_: IllegalArgumentException) {
+                            success = false
+                            store.deny(folder.id, true)
+                        }
+                    }
+                    store.set("lastScan", System.currentTimeMillis().toString())
+                    store.set("scanSucceeded", success.toString())
+                } finally {
+                    store.set("activity", "idle")
+                }
+                if (store.pendingActive() && store.get("authRequired") != "true") {
+                    ImportWork.upload(applicationContext, prefs.optBoolean("wifi", true))
+                }
+                Result.success()
+            }
+        } catch (_: ImportFailure) {
+            Result.success()
+        } catch (_: Exception) {
+            runCatching { ImportStore(applicationContext).use { it.set("activity", "scan_failed"); it.set("scanSucceeded", "false") } }
+            Result.retry()
+        }
+    }
+}
+
+class ImportUploadWorker(context: Context, parameters: WorkerParameters) : Worker(context, parameters) {
+    override fun doWork(): Result = ImportWork.mutex.withLock {
+        val epoch = ImportWork.epoch.get()
+        try {
+            ImportStore(applicationContext).use { store ->
+                val prefs = store.preferences()
+                if (!prefs.optBoolean("enabled")) return Result.success()
+                val check = {
+                    if (isStopped || epoch != ImportWork.epoch.get()) throw ImportFailure("paused")
+                    if (!ImportWork.connected(applicationContext, prefs.optBoolean("wifi", true))) {
+                        throw ImportFailure("network", true)
+                    }
+                }
+                check()
+                val owner = store.get("account") ?: return Result.success()
+                val credential = store.credential()
+                if (credential == null || credential.optLong("expiresAt") <= System.currentTimeMillis() / 1000) {
+                    store.set("authRequired", "true")
+                    return Result.success()
+                }
+                val api = ImportHttp(credential.getString("origin"), credential.getString("token"), check)
+                store.cleanup()
+                var imported = 0
+                try {
+                    store.set("activity", "uploading")
+                    val provider = ImportFolders(applicationContext.contentResolver)
+                    for (task in store.eligible(System.currentTimeMillis(), 8)) {
+                        check()
+                        try {
+                            if (process(store, provider, task, owner, credential, api, check)) imported++
+                        } catch (failure: ImportFailure) {
+                            when (failure.code) {
+                                "auth" -> {
+                                    store.set("authRequired", "true")
+                                    break
+                                }
+                                "paused", "network" -> throw failure
+                                "source_changed" -> store.finish(task, "changed")
+                                "filtered" -> store.finish(task, "excluded")
+                                "missing" -> store.finish(task, "missing")
+                                else -> handleFailure(store, task, failure)
+                            }
+                        } catch (_: SecurityException) {
+                            store.deny(task.folder, true)
+                        } catch (_: FileNotFoundException) {
+                            store.finish(task, "missing")
+                        } catch (_: IOException) {
+                            handleFailure(store, task, ImportFailure("unavailable", true))
+                        }
+                    }
+                } finally {
+                    store.set("activity", "idle")
+                    if (imported > 0 && prefs.optBoolean("notifications")) notify(imported)
+                }
+                if (store.get("authRequired") == "true" || !store.pendingActive()) Result.success() else Result.retry()
+            }
+        } catch (failure: ImportFailure) {
+            if (failure.retryable) Result.retry() else Result.success()
+        } catch (_: LinkageError) {
+            runCatching { ImportStore(applicationContext).use { it.set("activity", "scan_failed") } }
+            Result.failure()
+        } catch (_: Exception) {
+            Result.retry()
+        }
+    }
+
+    private fun process(store: ImportStore, provider: ImportFolders, task: ImportTask, owner: String,
+        credential: JSONObject, api: ImportHttp, check: () -> Unit): Boolean {
+        val stage = store.staged(task.id)
+        val keyId = credential.getString("keyId")
+        var payload = task.payload
+        var digest = task.digest
+        // Check the server first. Finalization may have succeeded before a crash,
+        // even after the file has been organized or deleted on another device.
+        if (payload != null) {
+            val status = api.status(task.id)
+            if (status?.optString("state") == "committed") {
+                store.finish(task, "uploaded", digest)
+                return true
+            }
+            if (payload.optString("keyId") == keyId && status?.optBoolean("uploaded") == true) {
+                api.commit(task.id)
+                store.finish(task, "uploaded", digest)
+                return true
+            }
+        }
+        if (payload == null || payload.optString("keyId") != keyId || !stage.isFile ||
+            stage.length() != payload.getLong("bytes")) {
+            val before = provider.stat(task.uri) ?: throw ImportFailure("missing")
+            if (before.size != task.size || before.modified != task.modified) throw ImportFailure("source_changed")
+            if (before.size < 0) throw ImportFailure("unknown_size")
+            if (before.size !in 1..MAX_IMPORT_BYTES) throw ImportFailure("file_size")
+            val resolver = applicationContext.contentResolver
+            val metadata = JSONObject().put("label", before.name.take(160))
+                .put("filename", before.name.take(255)).put("size", before.size)
+            val types = ImportStore.types(store.preferences())
+            val result = try {
+                val input = resolver.openInputStream(task.uri) ?: throw ImportFailure("unavailable", true)
+                input.use {
+                    ImportCipher.encrypt(it, stage, owner, task.id, keyId, decoded(credential.getString("publicKey")),
+                        before.size, metadata, check) { bytes, length ->
+                        val type = detectedType(bytes, length) ?: throw ImportFailure("filtered")
+                        if (type !in types) throw ImportFailure("filtered")
+                        metadata.put("mime", if (type == "pdf") "application/pdf" else "image/$type")
+                        if (type != "pdf") {
+                            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                            BitmapFactory.decodeByteArray(bytes, 0, length, bounds)
+                            if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                                metadata.put("width", bounds.outWidth).put("height", bounds.outHeight)
+                            }
+                        }
+                    }
+                }
+            } catch (error: Exception) {
+                stage.delete()
+                throw error
+            }
+            val after = provider.stat(task.uri)
+            if (after?.size != before.size || after.modified != before.modified) {
+                stage.delete()
+                throw ImportFailure("source_changed")
+            }
+            digest = LocalImportSecrets.fingerprint(result.digest)
+            if (!task.allowDuplicate && store.knows(digest)) {
+                store.finish(task, "duplicate")
+                return false
+            }
+            payload = result.payload
+            store.saveStage(task, digest, payload)
+        }
+        if (api.reserve(payload).optString("state") != "committed") {
+            val existing = api.status(task.id)
+            if (existing?.optBoolean("uploaded") != true) api.upload(task.id, stage)
+            api.commit(task.id)
+        }
+        store.finish(task, "uploaded", digest)
+        return true
+    }
+
+    private fun handleFailure(store: ImportStore, task: ImportTask, failure: ImportFailure) {
+        val retry = if (failure.retryable && task.attempts < 8) {
+            val delay = 30_000L * (1L shl task.attempts.coerceAtMost(7))
+            System.currentTimeMillis() + delay + Random.nextLong(delay / 4)
+        } else null
+        store.fail(task, failure.code, retry)
+    }
+
+    private fun notify(count: Int) {
+        val context = applicationContext
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val channel = "kagaz_imports"
+        manager.createNotificationChannel(NotificationChannel(channel, "Automatic imports", NotificationManager.IMPORTANCE_LOW))
+        val launch = Intent(context, MainActivity::class.java).putExtra(ImportChannel.NOTIFICATION_LAUNCH, true)
+        val tap = PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        manager.notify(504, Notification.Builder(context, channel)
+            .setSmallIcon(android.R.drawable.stat_sys_upload_done)
+            .setContentTitle("Kagaz")
+            .setContentText(if (count == 1) "1 new file securely imported" else "$count new files securely imported")
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setAutoCancel(true).setContentIntent(tap).build())
+    }
+}
+
+private class ImportHttp(origin: String, private val token: String, private val check: () -> Unit) {
+    private val base = URI(origin).also {
+        require(it.scheme == "https" && it.host != null && it.userInfo == null &&
+            it.query == null && it.fragment == null && (it.path.isEmpty() || it.path == "/"))
+    }
+
+    fun status(id: String): JSONObject? = try {
+        request("GET", "/$id")
+    } catch (error: ImportFailure) {
+        if (error.code == "not_found" || error.code == "reservation_expired") null else throw error
+    }
+
+    fun reserve(payload: JSONObject): JSONObject = request("POST", "", payload)
+    fun upload(id: String, file: File) { request("PUT", "/$id/upload", file = file) }
+    fun commit(id: String) { request("POST", "/$id/commit", JSONObject()) }
+
+    private fun request(method: String, suffix: String, json: JSONObject? = null, file: File? = null): JSONObject {
+        check()
+        val connection = base.resolve("/v1/imports/uploads$suffix").toURL().openConnection() as HttpsURLConnection
+        ImportWork.request.set(connection)
+        try {
+            check()
+            connection.requestMethod = method
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 30_000
+            connection.setRequestProperty("Authorization", "Import $token")
+            connection.setRequestProperty("Cache-Control", "no-store")
+            if (json != null) {
+                val bytes = json.toString().toByteArray()
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json")
+                connection.setFixedLengthStreamingMode(bytes.size)
+                connection.outputStream.use { it.write(bytes) }
+            }
+            if (file != null) {
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/octet-stream")
+                connection.setFixedLengthStreamingMode(file.length())
+                connection.outputStream.use { out ->
+                    file.inputStream().use { input ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            check()
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            out.write(buffer, 0, read)
+                        }
+                    }
+                }
+            }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val text = stream?.bufferedReader()?.use { reader ->
+                val contents = CharArray(8192)
+                var offset = 0
+                while (offset < contents.size) {
+                    val read = reader.read(contents, offset, contents.size - offset)
+                    if (read < 0) break
+                    offset += read
+                }
+                String(contents, 0, offset)
+            }
+            if (code in 200..299) return JSONObject(text ?: "{}")
+            val reason = runCatching { JSONObject(text ?: "{}").optJSONObject("error")?.optString("code") }.getOrNull()
+            throw when {
+                code == 401 -> ImportFailure("auth")
+                code == 404 -> ImportFailure("not_found")
+                code == 410 -> ImportFailure("reservation_expired", true)
+                code == 429 || code >= 500 -> ImportFailure("server", true)
+                reason == "quota_exceeded" -> ImportFailure("quota")
+                reason == "reservation_conflict" -> ImportFailure("reservation", true)
+                reason == "object_missing" -> ImportFailure("unavailable", true)
+                else -> ImportFailure("upload")
+            }
+        } catch (_: IOException) {
+            check()
+            throw ImportFailure("network", true)
+        } finally {
+            ImportWork.request.compareAndSet(connection, null)
+            connection.disconnect()
+        }
+    }
+}

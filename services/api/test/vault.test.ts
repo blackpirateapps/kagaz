@@ -110,7 +110,7 @@ test('deployed Worker bundle uses passkeys, enforces isolation, and preserves ci
 
   function request(path: string, method: string, token?: string, payload?: object | Buffer) {
     const headers = new Headers();
-    if (token) headers.set('Authorization', `Bearer ${token}`);
+    if (token) headers.set('Authorization', token.startsWith('Import ') ? token : `Bearer ${token}`);
     if (Buffer.isBuffer(payload)) {
       headers.set('Content-Type', 'application/octet-stream');
       headers.set('Content-Length', String(payload.length));
@@ -330,4 +330,115 @@ test('deployed Worker bundle uses passkeys, enforces isolation, and preserves ci
   await call(doc, 'GET', alice.token, undefined, 404);
   await call('/v1/auth/signout', 'POST', cleanSession.token, {});
   await call('/v1/vault', 'GET', cleanSession.token, undefined, 401);
+  await t.test('scoped imports finalize once and organize atomically without rewriting R2', async () => {
+    const inbox = '/v1/imports';
+    const uploads = `${inbox}/uploads`;
+    const key = {id: opaque(16), envelope: opaque(104), previous: null};
+    await call(`${inbox}/keys`, 'POST', alice.token, key, 201);
+    assert.deepEqual((await call(`${inbox}/keys`, 'GET', alice.token)).key,
+      {id: key.id, envelope: key.envelope, version: 1});
+    assert.equal((await call(`${inbox}/keys/${key.id}`, 'GET', bob.token)).key, null);
+    const device = opaque(16);
+    const enroll = async (id = device, keyId = key.id, session = alice.token) =>
+      'Import ' + (await call(`${inbox}/devices`, 'POST', session, {id, keyId}, 201)).token;
+    const background = await enroll();
+    const otherDevice = await enroll(opaque(16));
+    const selection = () => ({id: opaque(16), keyId: key.id, bytes: 60, metadata: opaque(120), sealedKey: opaque(112)});
+    const item = selection();
+    const other = selection();
+    const file = Buffer.alloc(60, 8);
+    const route = (input) => `${uploads}/${input.id}`;
+    const prepare = async (input, authorization = background) => {
+      await call(uploads, 'POST', authorization, input, 201);
+      await call(`${route(input)}/upload`, 'PUT', authorization, file);
+      await call(`${route(input)}/commit`, 'POST', authorization, {});
+    };
+    for (const path of ['/v1/vault', '/v1/documents', inbox, `${inbox}/devices`, `${inbox}/keys`]) {
+      await call(path, 'GET', background, undefined, 401);
+    }
+    await call(uploads, 'POST', alice.token, item, 404);
+    await call(uploads, 'POST', background, item, 201);
+    await call(uploads, 'POST', background, item, 201);
+    await call(uploads, 'POST', background, {...item, metadata: opaque(120)}, 409);
+    await call(route(item), 'GET', otherDevice, undefined, 404);
+    assert.equal((await call(inbox, 'GET', alice.token)).count, 0);
+    await call(`${route(item)}/commit`, 'POST', background, {}, 409);
+    await call(`${route(item)}/upload`, 'PUT', background, Buffer.alloc(59), 400);
+    await call(`${route(item)}/upload`, 'PUT', background, file);
+    await call(`${route(item)}/upload`, 'PUT', background, Buffer.alloc(60));
+    assert.equal((await call(route(item), 'GET', background)).uploaded, true);
+    await call(`${route(item)}/commit`, 'POST', background, {});
+    await call(`${route(item)}/commit`, 'POST', background, {});
+    await prepare(other);
+    assert.equal((await call(inbox, 'GET', bob.token)).count, 0);
+    const first = await call(`${inbox}?limit=1`, 'GET', alice.token);
+    assert.equal(first.count, 2);
+    assert.equal((await call(`${inbox}?limit=1&after=${first.next}`, 'GET', alice.token)).items.length, 1);
+    await call(`${inbox}/${item.id}/download`, 'GET', bob.token, undefined, 404);
+    await call(`${inbox}/${item.id}`, 'PATCH', alice.token, {expectedRevision: 1, metadata: opaque(120)});
+    const attachment = (input, revision = 1) => ({id: input.id, revision, metadata: opaque(120), wrappedKey: opaque(72)});
+    const target = {id: opaque(16), documentId: opaque(16), expectedRevision: 0, wrappedKey: opaque(72),
+      details: opaque(120), items: [attachment(item, 2), attachment(other)]};
+    const bad = {...target, items: [attachment(item, 2), attachment(selection())]};
+    await call(`${inbox}/organize`, 'POST', alice.token, bad, 409);
+    await call(`/v1/documents/${target.documentId}`, 'GET', alice.token, undefined, 404);
+    assert.equal((await call(inbox, 'GET', alice.token)).count, 2);
+    await call(`${inbox}/organize`, 'POST', bob.token, target, 409);
+    const sourceObject = String((await db.execute({
+      sql: 'SELECT object_key FROM imports WHERE id=?', args: [item.id],
+    })).rows[0].object_key);
+    await bucket.delete(sourceObject);
+    assert.equal((await call(`${inbox}/organize`, 'POST', alice.token, target, 409)).error.code, 'object_missing');
+    assert.equal((await call(inbox, 'GET', alice.token)).count, 2);
+    await bucket.put(sourceObject, file);
+    await call(`${inbox}/organize`, 'POST', alice.token, target);
+    await call(`${inbox}/organize`, 'POST', alice.token, target);
+    await call(`${inbox}/organize`, 'POST', alice.token, {...target, details: opaque(120)}, 409);
+    assert.equal((await call(inbox, 'GET', alice.token)).count, 0);
+    assert.equal((await call(route(item), 'GET', background)).state, 'committed');
+    const destination = `/v1/documents/${target.documentId}/attachments`;
+    assert.equal((await call(destination, 'GET', alice.token)).items[0].importKeyId, key.id);
+    await reconcile(db, bucket as never, syntheticNow + 700);
+    const retained = await dispatch(`${destination}/${item.id}/download`, 'GET', alice.token);
+    assert.deepEqual(Buffer.from(await retained.arrayBuffer()), file);
+
+    const later = selection();
+    await prepare(later);
+    const append = {...target, id: opaque(16), expectedRevision: 1, items: [attachment(later)]};
+    await call(`${inbox}/organize`, 'POST', alice.token, {...append, expectedRevision: 2}, 409);
+    const competing = await Promise.all([
+      dispatch(`${inbox}/organize`, 'POST', alice.token, append),
+      dispatch(`${inbox}/organize`, 'POST', alice.token, {...append, id: opaque(16)}),
+    ]);
+    assert.deepEqual(competing.map(response => response.status).sort(), [200, 409]);
+    assert.equal((await call(destination, 'GET', alice.token)).items.length, 3);
+    const deleted = selection();
+    await prepare(deleted);
+    const deletedObject = (await db.execute({sql: 'SELECT object_key FROM imports WHERE id=?', args: [deleted.id]})).rows[0].object_key;
+    await call(`${inbox}/${deleted.id}`, 'DELETE', alice.token, {expectedRevision: 1});
+    await call(`${inbox}/${deleted.id}`, 'DELETE', alice.token, {expectedRevision: 1});
+    await reconcile(db, bucket as never, syntheticNow + 800);
+    assert.equal(await bucket.head(String(deletedObject)), null);
+    assert.equal((await call(route(deleted), 'GET', background)).state, 'committed');
+    await call(`${inbox}/devices/${device}`, 'DELETE', bob.token, undefined, 404);
+    await call(`${inbox}/devices/${device}`, 'DELETE', alice.token);
+    await call(route(item), 'GET', background, undefined, 401);
+
+    const replacement = await enroll();
+    const interrupted = selection();
+    await call(uploads, 'POST', replacement, interrupted, 201);
+    await call(`${route(interrupted)}/upload`, 'PUT', replacement, file);
+    const rotation = {id: opaque(16), envelope: opaque(104), previous: key.id};
+    await call(`${inbox}/keys`, 'POST', alice.token, rotation, 201);
+    await call(route(interrupted), 'GET', replacement, undefined, 401);
+    const fresh = await enroll(device, rotation.id);
+    await prepare({...interrupted, keyId: rotation.id}, fresh);
+    assert.equal((await call(`${inbox}/keys/${key.id}`, 'GET', alice.token)).key.id, key.id);
+    await db.execute({sql: 'UPDATE import_devices SET expires_at=0 WHERE id=?', args: [device]});
+    await call(route(interrupted), 'GET', fresh, undefined, 401);
+    const signedOut = await enroll(device, rotation.id);
+    await call('/v1/auth/signout', 'POST', alice.token, {});
+    await call(route(interrupted), 'GET', signedOut, undefined, 401);
+  });
+
 });

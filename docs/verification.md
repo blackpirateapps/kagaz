@@ -31,3 +31,29 @@ These checks need a staging domain with a signed app and private storage. Automa
 - Change the passphrase and inspect the attachment ciphertext hashes, document and attachment rows, Turso envelope revisions, and R2 operation counts. Confirm a clean session can unlock and open every file using the new passphrase. Confirm the old passphrase fails. Repeat with the recovery key.
 - Benchmark the pinned Argon2id parameters on a representative low-end Android device. Record device model, OS, median, p95, and any resource errors. Verify release signing and service observability with a staging environment before accepting real files.
 - On an Apple toolchain, build and verify an iOS device installation separately. Verify associated domains, passkeys, Keychain controls, system UI, and iPad share anchoring.
+
+## Auto Import
+
+Run the full Flutter suite from `apps/mobile`. The native interoperability fixture in `test/fixtures/native_import_v1.json` contains test keys and ciphertext produced by the production Kotlin encoder. Flutter tests decrypt this fixture, check context substitution, tampering, truncation, and read the same ciphertext with a file key rewrapped for a destination document.
+
+Run Android JVM tests with JDK 21 and host libsodium available on the library path. This Gradle task does not build an APK.
+
+```sh
+cd apps/mobile/android
+./gradlew :app:testDebugUnitTest :app:compileReleaseKotlin
+```
+
+Set `KAGAZ_IMPORT_FIXTURE` to an absolute output path and rerun the JVM tests to emit a fresh Kotlin fixture. The JVM tests exercise libsodium through the same JNA interface used by WorkManager. They cover type detection, temporary filenames and refusal to finalize a changing or cancelled stream. They do not exercise a real Android provider, Keystore, or WorkManager scheduler.
+
+The Worker suite runs the new migration twice with local libSQL and emulated R2 and checks cross-account and cross-device access, revocation, expiry, staged upload retries, conflict handling, key rotation, organization receipts, and cleanup without deleting a reused object.
+
+For captures, set `KAGAZ_SCREENSHOTS` and `KAGAZ_SCREENSHOT_FONT` and run `flutter test test/vault_ui_test.dart` from `apps/mobile`. The `import-*` captures cover Vault, Inbox, the Organize sheet, and Auto Import in both themes at 390 × 844 and 360 × 800, plus 320 × 600 at 200% text scale.
+
+### Signed app and staging acceptance
+
+- Use synthetic PDF, JPEG and PNG files. Enroll a local folder with **Import new files only** and verify that files already in the folder and its subfolders stay excluded. Repeat with **Import existing files too**, with recursion both on and off.
+- Add files with old modification times, renamed copies, and matching contents in overlapping folders. Copy a partially written or temporary file, modify a queued file, and remove one before upload. Verify stability checks, deduplication, explicit reimport and source-file retention.
+- Lock the vault and leave the app. Let WorkManager run on its schedule. Disable Wi-Fi during an upload, restore connectivity, and confirm eventual finalization and one Inbox entry per file. Reboot and test retained folder grants and background work. Force-stop separately and verify resumption when reopened.
+- Revoke the folder permission and recover it through the picker. Disable uploads during a scan and an upload. Re-enable uploads, rotate the import key, reconnect another enrolled device, and verify credentials and queued files are isolated on sign-out or switching accounts.
+- Preview, rename, delete and organize from two devices. Check document revisions and attachment counts, read imports encrypted before rotation after a clean sign-in and vault recovery, and verify cancellation leaves each Inbox selection intact.
+- Deny notification permission, then opt in and allow it. Verify background importing in both cases and check notification content and lock behavior. Exercise TalkBack and VoiceOver at large text sizes and verify the app switcher hides decrypted files.

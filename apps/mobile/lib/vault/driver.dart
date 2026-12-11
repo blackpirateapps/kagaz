@@ -5,6 +5,7 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 
 import 'models.dart';
+import 'import_models.dart';
 
 enum VaultStage { starting, signedOut, setup, locked, open }
 
@@ -81,7 +82,11 @@ abstract class VaultDriver extends ChangeNotifier {
   Future<void> start();
   Future<void> setAppearance(Appearance value);
   Future<void> signIn({String? invite});
-  Future<void> signInWithPassword(String username, String password, {String? invite});
+  Future<void> signInWithPassword(
+    String username,
+    String password, {
+    String? invite,
+  });
   Future<String> prepareSetup(String password);
   Future<void> finishSetup();
   Future<void> unlock(String password);
@@ -116,4 +121,29 @@ abstract class VaultDriver extends ChangeNotifier {
   Future<File> preview(String documentId, Attachment attachment);
   Future<void> discardPreview(File file);
   Future<void> export(File file, Attachment attachment, {Rect? origin});
+  List<InboxFile> get inbox => const [];
+  int get inboxCount => 0;
+  bool get inboxLoading => false;
+  bool get hasMoreImports => false;
+  String? get inboxError => null;
+  bool get supportsAutoImport => false;
+  AutoImportStatus get autoImport => const AutoImportStatus();
+  Future<void> refreshInbox({bool more = false}) async {}
+  Future<void> refreshAutoImport() async {}
+  Future<void> autoImportAction(
+    String command, [
+    Map<String, Object?> args = const {},
+  ]) async {}
+  Future<List<({String id, DateTime expires})>> importDevices() async => [];
+  Future<void> revokeImportDevice(String id) async {}
+  Future<File> previewInbox(InboxFile file) =>
+      throw const VaultException('This import is unavailable.');
+  Future<void> renameInbox(InboxFile file, String label) =>
+      throw const VaultException('This import is unavailable.');
+  Future<void> deleteInbox(InboxFile file) =>
+      throw const VaultException('This import is unavailable.');
+  Future<VaultDocument> organizeInbox(
+    List<InboxFile> files,
+    VaultDocument document,
+  ) => throw const VaultException('These imports are unavailable.');
 }

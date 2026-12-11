@@ -40,3 +40,19 @@ Use libsodium's XChaCha20-Poly1305 secretstream over fixed maximum plaintext chu
 The authenticated attachment metadata supplies the expected plaintext length. The frame sequence follows that length exactly. Expect a full 64 KiB message for each complete chunk and one shorter data message when needed before the FINAL message. Empty files are rejected. Keep decrypted output app-private and incomplete until all frames, finalization, exact length, EOF, and local type validation succeed. Then rename the verified file before opening it in a local renderer or sharing it.
 
 The fixed record fixture in `apps/mobile/test/crypto_test.dart` uses an independent libsodium known answer with a public test key and nonce. Production creation always uses fresh random keys and nonces.
+
+## Automatic imports, format 1
+
+An import key pair is a libsodium X25519 sealed-box key pair. Store its concatenated 32-byte public key and 32-byte private key inside a vault-key XChaCha20-Poly1305 envelope. The authenticated data is `["kagaz",1,"import-key-pair",account,null,null,keyId]`. Android receives the public key only, after an unlocked client has authenticated this envelope. Rotation installs a new current envelope and retains the old envelopes. Vault passphrase changes, recovery and device replacements can open older envelopes with the same vault key.
+
+Android generates a fresh 32-byte file key per encrypted stream. The sealed box plaintext is `BLAKE2b-256(import-file-key AAD) || fileKey`. Its encoded ciphertext is 112 bytes before Base64url. An unlocked reader authenticates the sealed box, compares the context digest and then uses the file key. The context digest binds a sealed key to one account, import ID and import key ID. Sealed boxes provide confidentiality and integrity. They do not prove who produced an import.
+
+For all import-specific purposes, authenticated data uses compact UTF-8 JSON in the form `["kagaz",1,purpose,account,null,importId,keyId]`.
+
+| Purpose | Use |
+| --- | --- |
+| `import-file-key` | Hashed into the sealed file-key plaintext. |
+| `import-metadata` | XChaCha20-Poly1305 under the file key with an independent random 24-byte nonce. JSON contains label, original filename, detected MIME type, plaintext byte length and optional pixel dimensions. |
+| `import-file` | Every frame of the existing format 1 secretstream container, including the mandatory empty final frame. |
+
+Organization changes the file-key wrapper and attachment metadata to the existing document-bound contexts. The stored secretstream stays byte-for-byte identical and continues to authenticate with `import-file` and the original import ID and key ID. The app verifies the complete stream before rendering. See the [Auto Import security design](auto-import-design.md).

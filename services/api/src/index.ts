@@ -2,6 +2,7 @@ import { createClient } from '@libsql/client/web';
 import type { Client } from '@libsql/client/web';
 import { authenticate, authRoute } from './auth.ts';
 import { ApiError, fail, json, missing } from './common.ts';
+import { importsRoute } from './imports.ts';
 import type { Env } from './common.ts';
 import { attachmentsRoute, documentsRoute, reconcile, vaultRoute } from './records.ts';
 
@@ -32,6 +33,7 @@ export async function handle(request: Request, env: Env, db: Client): Promise<Re
       return await authRoute(request, db, env, route,
         publicRoute ? undefined : await authenticate(request, db));
     }
+    if (section === 'imports') return await importsRoute(request, url, db, env, parts.slice(2));
     const session = await authenticate(request, db);
     if (section === 'vault' && parts.length <= 3) return await vaultRoute(request, db, session, id);
     if (section === 'documents' && parts.length <= 3) return await documentsRoute(request, url, db, session.account, id);

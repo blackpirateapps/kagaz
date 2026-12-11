@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:ui';
 
 import 'package:flutter/painting.dart';
+import 'package:flutter/services.dart';
 
 import 'package:sodium/sodium_sumo.dart';
 
@@ -11,11 +12,18 @@ import 'api.dart';
 import 'crypto.dart';
 import 'driver.dart';
 import 'models.dart';
+import 'import_models.dart';
 import 'platform.dart';
 import 'repository.dart';
 
 class MobileVault extends VaultDriver {
-  MobileVault(this.api, this.device, this.crypto);
+  MobileVault(this.api, this.device, this.crypto) {
+    if (supportsAutoImport) {
+      _autoChannel.setMethodCallHandler((call) async {
+        if (call.method == 'lock') lock();
+      });
+    }
+  }
   final VaultApi api;
   final DeviceServices device;
   final VaultCrypto crypto;
@@ -35,6 +43,31 @@ class MobileVault extends VaultDriver {
   VaultRepository? _resumedTransfersFor;
   int _generation = 0, _external = 0;
   Timer? _backgroundTimer, _shareTimer;
+  static const _autoChannel = MethodChannel(
+    'app.blackpirate.kagaz/auto-import',
+  );
+  AutoImportStatus _auto = const AutoImportStatus();
+  String? _autoSnapshot;
+  List<InboxFile> _inbox = [];
+  int _inboxCount = 0;
+  String? _inboxCursor, _inboxError;
+  Future<void>? _inboxRequest;
+  int _inboxChanges = 0;
+
+  @override
+  List<InboxFile> get inbox => List.unmodifiable(_inbox);
+  @override
+  int get inboxCount => _inboxCount;
+  @override
+  bool get inboxLoading => _inboxRequest != null;
+  @override
+  String? get inboxError => _inboxError;
+  @override
+  bool get hasMoreImports => _inboxCursor != null;
+  @override
+  bool get supportsAutoImport => Platform.isAndroid;
+  @override
+  AutoImportStatus get autoImport => _auto;
 
   @override
   VaultStage get stage => _stage;
@@ -94,6 +127,10 @@ class MobileVault extends VaultDriver {
   void foreground() {
     _background = false;
     _backgroundTimer?.cancel();
+    if (_account != null && supportsAutoImport) {
+      unawaited(_activateAutoImport());
+    }
+    if (_stage == VaultStage.open) unawaited(refreshInbox());
   }
 
   @override
@@ -155,6 +192,7 @@ class MobileVault extends VaultDriver {
   Future<void> _loadAccount() async {
     final vault = await api.json('GET', 'vault');
     _account = vault['account'] as String;
+    if (supportsAutoImport) await _activateAutoImport();
     _biometric = await device.cacheEnabled(_owner);
     _stage = vault['initialized'] == true
         ? VaultStage.locked
@@ -362,6 +400,8 @@ class MobileVault extends VaultDriver {
     _loading = true;
     notifyListeners();
     unawaited(_afterUnlock());
+    unawaited(refreshInbox());
+    if (supportsAutoImport) unawaited(_activateAutoImport());
   }
 
   Future<void> _afterUnlock() async {
@@ -505,6 +545,7 @@ class MobileVault extends VaultDriver {
         }
       }
       final owner = _account;
+      if (owner != null && supportsAutoImport) await _nativeImport('signOut');
       if (owner != null && _biometric) {
         await device.setCacheEnabled(owner, false);
         try {
@@ -549,6 +590,13 @@ class MobileVault extends VaultDriver {
     final resetSetup = _stage == VaultStage.setup && _pendingSetup != null;
     _pendingSetup = null;
     _documents = [];
+    _inbox = [];
+    _inboxCount = 0;
+    _inboxCursor = null;
+    _inboxError = null;
+    _inboxRequest = null;
+    _auto = const AutoImportStatus();
+    _autoSnapshot = null;
     _loading = false;
     _syncError = null;
     _shareTimer?.cancel();
@@ -779,4 +827,194 @@ class MobileVault extends VaultDriver {
     api.dispose();
     super.dispose();
   }
+
+  Future<T?> _nativeImport<T>(
+    String method, [
+    Map<String, Object?> args = const {},
+  ]) async {
+    try {
+      return await _autoChannel.invokeMethod<T>(method, {
+        'account': _owner,
+        ...args,
+      });
+    } on PlatformException catch (error) {
+      throw VaultException(switch (error.code) {
+        'permission' => 'Folder access is required. Choose an eligible local folder and grant Kagaz read access.',
+        'duplicate' => 'This folder is already watched.',
+        _ => 'Android could not complete this action. Try again.',
+      }, code: error.code);
+    }
+  }
+
+  Future<void> _activateAutoImport() async {
+    try {
+      await _nativeImport('account');
+      if (_stage == VaultStage.open) await refreshAutoImport();
+    } on VaultException {
+      // Auto Import settings surface any platform failure on explicit refresh.
+    }
+  }
+
+  @override
+  Future<void> refreshAutoImport() async {
+    if (!supportsAutoImport || _stage != VaultStage.open) return;
+    final generation = _generation;
+    final status = await _nativeImport<Map<Object?, Object?>>('status');
+    if (status == null || generation != _generation) return;
+    final encoding = jsonEncode(status);
+    if (_autoSnapshot == encoding) return;
+    final next = AutoImportStatus.fromMap(status);
+    final changedUpload = next.lastUpload != _auto.lastUpload;
+    _auto = next;
+    _autoSnapshot = encoding;
+    notifyListeners();
+    if (changedUpload) unawaited(refreshInbox());
+  }
+
+  @override
+  Future<void> autoImportAction(
+    String command, [
+    Map<String, Object?> args = const {},
+  ]) => _guard(() async {
+    final repo = _open;
+    if (command == 'connect' ||
+        command == 'rotate' ||
+        (command == 'configure' &&
+            args['key'] == 'enabled' &&
+            args['value'] == true)) {
+      final key = await repo.provisionImportKey(rotate: command == 'rotate');
+      final id = await _nativeImport<String>('device');
+      repo.checkOpen();
+      final credential = await api.json('POST', 'imports/devices', {
+        'id': id,
+        'keyId': key.id,
+      });
+      repo.checkOpen();
+      await _nativeImport('provision', {
+        ...credential,
+        'keyId': key.id,
+        'publicKey': encodeBytes(key.publicKey),
+        'origin': api.origin,
+      });
+    }
+    if (command == 'folder' || command == 'notifications') {
+      await _platform(() => _nativeImport(command, args));
+    } else if (command != 'connect' && command != 'rotate') {
+      await _nativeImport(command, args);
+    }
+    await refreshAutoImport();
+  });
+
+  @override
+  Future<List<({String id, DateTime expires})>> importDevices() =>
+      _guard(() async {
+        _open.checkOpen();
+        final response = await api.json('GET', 'imports/devices');
+        return [
+          for (final row in (response['items'] as List).cast<Json>())
+            (
+              id: row['id'] as String,
+              expires: DateTime.fromMillisecondsSinceEpoch(
+                (row['expiresAt'] as int) * 1000,
+              ),
+            ),
+        ];
+      });
+
+  @override
+  Future<void> revokeImportDevice(String id) => _guard(() async {
+    _open.checkOpen();
+    await api.json('DELETE', 'imports/devices/$id', {});
+  });
+
+  @override
+  Future<void> refreshInbox({bool more = false}) {
+    final repo = _repository;
+    if (repo == null || (more && _inboxCursor == null)) return Future.value();
+    if (_inboxRequest case final request?) return request;
+    final request = _readInbox(repo, more);
+    _inboxRequest = request;
+    notifyListeners();
+    return request;
+  }
+
+  Future<void> _readInbox(VaultRepository repo, bool more) async {
+    final capturedChanges = _inboxChanges;
+    try {
+      final page = await _guard(
+        () => repo.inboxPage(more ? _inboxCursor : null),
+      );
+      if (_repository != repo || _inboxChanges != capturedChanges) return;
+      final files = {
+        if (more)
+          for (final file in _inbox) file.id: file,
+        for (final file in page.files) file.id: file,
+      };
+      _inbox = files.values.toList();
+      _inboxCount = page.count;
+      _inboxCursor = page.next;
+      _inboxError = null;
+    } on VaultException catch (error) {
+      if (_repository == repo) _inboxError = error.message;
+    } finally {
+      if (_repository == repo) {
+        _inboxRequest = null;
+        notifyListeners();
+        if (_inboxChanges != capturedChanges) unawaited(refreshInbox());
+      }
+    }
+  }
+
+  @override
+  Future<File> previewInbox(InboxFile file) =>
+      _guard(() => _open.previewImport(file));
+
+  @override
+  Future<void> renameInbox(InboxFile file, String label) => _guard(() async {
+    final repo = _open;
+    final renamed = await repo.renameImport(file, label);
+    repo.checkOpen();
+    _inboxChanges++;
+    _inbox = [
+      for (final item in _inbox)
+        if (item.id == file.id) renamed else item,
+    ];
+    notifyListeners();
+  });
+
+  @override
+  Future<void> deleteInbox(InboxFile file) => _guard(() async {
+    final repo = _open;
+    await repo.deleteImport(file);
+    repo.checkOpen();
+    _inboxChanges++;
+    if (_inbox.any((item) => item.id == file.id))
+      _inboxCount = (_inboxCount - 1).clamp(0, _inboxCount);
+    _inbox.removeWhere((item) => item.id == file.id);
+    notifyListeners();
+  });
+
+  @override
+  Future<VaultDocument> organizeInbox(
+    List<InboxFile> files,
+    VaultDocument document,
+  ) => _guard(() async {
+    final repo = _open;
+    final VaultDocument updated;
+    try {
+      updated = await repo.organizeImports(files, document);
+    } on VaultException catch (error) {
+      if (error.code == 'import_changed') unawaited(refreshInbox());
+      rethrow;
+    }
+    repo.checkOpen();
+    _inboxChanges++;
+    _replace(updated);
+    final organized = files.map((file) => file.id).toSet();
+    final removed = _inbox.where((item) => organized.contains(item.id)).length;
+    _inboxCount = (_inboxCount - removed).clamp(0, _inboxCount);
+    _inbox.removeWhere((item) => organized.contains(item.id));
+    notifyListeners();
+    return updated;
+  });
 }
