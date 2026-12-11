@@ -112,6 +112,10 @@ class VaultRepository {
         title: details['title'] as String,
         category: Category.values.byName(details['category'] as String),
         style: RecordStyle.values.byName(details['style'] as String),
+        icon: DocumentIcon.values.firstWhere(
+          (icon) => icon.name == details['icon'],
+          orElse: () => DocumentIcon.automatic,
+        ),
         fields: (details['fields'] as List)
             .cast<Json>()
             .map(VaultField.fromJson)
@@ -135,12 +139,22 @@ class VaultRepository {
       row['metadata'] as String,
       context.aad('attachment-metadata'),
     );
+    final kind = FileKind.values.firstWhere(
+      (kind) => kind.mime == metadata['mime'],
+    );
+    final dimensions = switch ((kind, metadata['width'], metadata['height'])) {
+      (FileKind.jpeg || FileKind.png, final int width, final int height)
+          when width > 0 && height > 0 =>
+        (width: width, height: height),
+      _ => null,
+    };
     return Attachment(
       id: id,
       label: metadata['label'] as String,
       filename: metadata['filename'] as String,
-      kind: FileKind.values.firstWhere((kind) => kind.mime == metadata['mime']),
+      kind: kind,
       size: metadata['size'] as int,
+      dimensions: dimensions,
       revision: row['revision'] as int,
     );
   }
@@ -295,6 +309,7 @@ class VaultRepository {
         filename: safeFilename(selected.name, selected.kind),
         kind: selected.kind,
         size: selected.size,
+        dimensions: selected.dimensions,
       );
       final sealed = crypto.sealJson(
         documentKey,
@@ -472,6 +487,7 @@ class VaultRepository {
       filename: attachment.filename,
       kind: attachment.kind,
       size: attachment.size,
+      dimensions: attachment.dimensions,
       revision: attachment.revision,
     );
     final Json payload;

@@ -36,6 +36,16 @@ class DeviceServices {
   late final _preferences = SharedPreferencesAsync();
   late final _passkeys = PasskeyAuthenticator();
 
+  /// Returns whether the system displays its own copy confirmation.
+  static Future<bool> copyDocumentValue(String value) async {
+    if (Platform.isAndroid) {
+      return await _platform.invokeMethod<bool>('copyDocumentValue', value) ??
+          false;
+    }
+    await Clipboard.setData(ClipboardData(text: value));
+    return false;
+  }
+
   Future<String?> session() => _storage.read(key: 'session-v1');
   Future<void> setSession(String? value) => value == null
       ? _storage.delete(key: 'session-v1')
@@ -142,7 +152,12 @@ class DeviceServices {
             .first
             .then(Uint8List.fromList),
       );
-      return SelectedAttachment(file.name, kind, length, file.openRead);
+      return await SelectedAttachment.inspect(
+        file.name,
+        kind,
+        length,
+        file.openRead,
+      );
     } on VaultException {
       rethrow;
     } on Exception {
@@ -163,7 +178,7 @@ class DeviceServices {
         'The selected file could not be read. Choose it again.',
       );
     final kind = FileKind.detect(header);
-    return SelectedAttachment(
+    return SelectedAttachment.inspect(
       file['name'] as String,
       kind,
       length,

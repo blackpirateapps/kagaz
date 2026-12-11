@@ -137,6 +137,7 @@ class _SyntheticVault extends VaultDriver {
       title: document.title,
       category: document.category,
       style: document.style,
+      icon: document.icon,
       fields: document.fields
           .map((field) => VaultField.fromJson(field.toJson()))
           .toList(),
@@ -149,13 +150,16 @@ class _SyntheticVault extends VaultDriver {
     notifyListeners();
   }
 
-  @override
-  Future<SelectedAttachment?> pickFile() async => const SelectedAttachment(
+  SelectedAttachment selection = const SelectedAttachment(
     'aadhaar-small.pdf',
     FileKind.pdf,
     184320,
     Stream.empty,
   );
+
+  @override
+  Future<SelectedAttachment?> pickFile() async => selection;
+
   @override
   Future<void> attach(
     String documentId,
@@ -173,10 +177,18 @@ class _SyntheticVault extends VaultDriver {
       title: doc.title,
       category: doc.category,
       style: doc.style,
+      icon: doc.icon,
       fields: doc.fields,
       attachments: [
         ...doc.attachments,
-        _file('5', label, selection.kind, selection.size),
+        Attachment(
+          id: '5',
+          label: label,
+          filename: selection.name,
+          kind: selection.kind,
+          size: selection.size,
+          dimensions: selection.dimensions,
+        ),
       ],
     );
     notifyListeners();
@@ -375,6 +387,105 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Unlock Vault'), findsOneWidget);
     expect(find.text('Aadhaar Card'), findsNothing);
+  });
+
+  testWidgets('tapping visible detail values copies their exact text', (
+    tester,
+  ) async {
+    final copied = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    await _show(tester, _SyntheticVault());
+    await _tapText(tester, 'Aadhaar Card');
+    await _tapText(tester, 'Ananya Sharma');
+    expect(copied, ['Ananya Sharma']);
+    expect(find.text('Copied to clipboard'), findsOneWidget);
+    await _tapText(tester, '14 Apr 2002');
+    expect(copied.last, '14 Apr 2002');
+
+    await tester.tap(find.bySemanticsLabel('Reveal Aadhaar number'));
+    await tester.pumpAndSettle();
+    expect(copied, hasLength(2));
+    await _tapText(tester, '0000 0000 1234');
+    expect(copied.last, '0000 0000 1234');
+    await tester.tap(find.bySemanticsLabel('Hide Aadhaar number'));
+    await tester.pumpAndSettle();
+    expect(find.text('0000 0000 1234'), findsNothing);
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('Copied to clipboard'), findsNothing);
+  });
+
+  testWidgets('manual icon choice is saved independently of the template', (
+    tester,
+  ) async {
+    final vault = _SyntheticVault();
+    await _show(tester, vault);
+    await _openEditor(tester);
+    await _tapText(tester, 'Change Icon');
+    await _tapText(tester, 'Photo');
+    expect(vault.documents.first.icon, DocumentIcon.automatic);
+    await _tapText(tester, 'Done');
+    expect(vault.documents.first.icon, DocumentIcon.photo);
+    expect(vault.documents.first.style, RecordStyle.aadhaar);
+    expect(
+      find
+          .byWidgetPredicate(
+            (widget) => widget is IconTile &&
+                widget.size == 73 &&
+                widget.icon == CupertinoIcons.photo,
+          )
+          .hitTestable(),
+      findsOneWidget,
+    );
+
+    await _tapText(tester, 'Edit');
+    await _tapText(tester, 'Change Icon');
+    await _tapText(tester, 'Template default');
+    await _tapText(tester, 'Done');
+    expect(vault.documents.first.icon, DocumentIcon.automatic);
+    expect(
+      find
+          .widgetWithIcon(IconTile, CupertinoIcons.person_crop_rectangle)
+          .hitTestable(),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('image dimensions are shown before and after upload', (
+    tester,
+  ) async {
+    final vault = _SyntheticVault()
+      ..commits = 1
+      ..selection = const SelectedAttachment(
+        'synthetic.png',
+        FileKind.png,
+        655360,
+        Stream.empty,
+        dimensions: (width: 1200, height: 800),
+      );
+    await _show(tester, vault);
+    await _tapText(tester, 'Aadhaar Card');
+    await _tapText(tester, '+ Add');
+    await _tapText(tester, 'Choose File');
+    const subtitle = 'PNG · 640 KB · 1200 × 800 px';
+    expect(find.text(subtitle).hitTestable(), findsOneWidget);
+    await _tapText(tester, 'Add');
+    expect(vault.documents.first.attachments.last.subtitle, subtitle);
+    await tester.scrollUntilVisible(
+      find.text(subtitle),
+      160,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text(subtitle).hitTestable(), findsOneWidget);
   });
 
   testWidgets('theme choice works and details scroll at large text scale', (
@@ -686,6 +797,7 @@ void main() {
         title: 'Aadhaar on other device',
         category: original.category,
         style: original.style,
+        icon: DocumentIcon.briefcase,
         fields: original.fields,
         notes: 'Note from other device',
         tags: const ['remote tag'],
@@ -712,6 +824,7 @@ void main() {
       final saved = vault.documents.first;
       expect(saved.title, 'My revised Aadhaar');
       expect(saved.notes, 'Note from other device');
+      expect(saved.icon, DocumentIcon.briefcase);
       expect(saved.tags, ['remote tag']);
       expect(saved.order, ['4', '3', '2', '1']);
       expect(saved.revision, 3);

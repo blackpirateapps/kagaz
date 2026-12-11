@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import '../vault/driver.dart';
 import '../vault/models.dart';
+import '../vault/platform.dart';
 import 'design.dart';
 import 'document_editor.dart';
 
@@ -201,8 +203,8 @@ class _VaultListState extends State<VaultList> {
                               subtitle:
                                   '${doc.attachments.length} ${doc.attachments.length == 1 ? 'attachment' : 'attachments'}',
                               leading: IconTile(
-                                recordIcon(doc.style).$1,
-                                recordIcon(doc.style).$2,
+                                recordIcon(doc.style, doc.icon).$1,
+                                recordIcon(doc.style, doc.icon).$2,
                                 size: 52,
                               ),
                               onTap: () => details(doc.id),
@@ -286,6 +288,8 @@ class _DocumentDetailsState extends State<DocumentDetails>
     with WidgetsBindingObserver {
   final _revealed = <int>{};
   String? _error;
+  String? _copyStatus;
+  Timer? _copyTimer;
   bool _working = false;
   VaultDriver get driver => widget.driver;
 
@@ -298,6 +302,7 @@ class _DocumentDetailsState extends State<DocumentDetails>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _copyTimer?.cancel();
     super.dispose();
   }
 
@@ -310,6 +315,21 @@ class _DocumentDetailsState extends State<DocumentDetails>
 
   void hideFields() {
     if (_revealed.isNotEmpty) setState(_revealed.clear);
+  }
+
+  Future<void> copyValue(String value) async {
+    var message = 'Copied to clipboard';
+    try {
+      if (await DeviceServices.copyDocumentValue(value)) return;
+    } on PlatformException {
+      message = 'Could not copy to clipboard';
+    }
+    if (!mounted) return;
+    _copyTimer?.cancel();
+    setState(() => _copyStatus = message);
+    _copyTimer = Timer(const Duration(seconds: 2), () {
+      setState(() => _copyStatus = null);
+    });
   }
 
   Future<void> act(Future<void> Function() operation) async {
@@ -433,6 +453,7 @@ class _DocumentDetailsState extends State<DocumentDetails>
           title: doc.title,
           category: doc.category,
           style: doc.style,
+          icon: doc.icon,
           fields: doc.fields,
           notes: doc.notes,
           tags: doc.tags,
@@ -452,7 +473,7 @@ class _DocumentDetailsState extends State<DocumentDetails>
           .where((d) => d.id == widget.documentId)
           .firstOrNull;
       final p = Palette(context);
-      final icon = doc == null ? null : recordIcon(doc.style);
+      final icon = doc == null ? null : recordIcon(doc.style, doc.icon);
       return CupertinoPageScaffold(
         backgroundColor: p.canvas,
         navigationBar: CupertinoNavigationBar(
@@ -480,140 +501,190 @@ class _DocumentDetailsState extends State<DocumentDetails>
         child: SafeArea(
           child: doc == null
               ? const SizedBox.shrink()
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 15, 16, 25),
+              : Stack(
+                  fit: StackFit.expand,
                   children: [
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: IconTile(icon!.$1, icon.$2, size: 73),
-                    ),
-                    const SizedBox(height: 7),
-                    Semantics(
-                      header: true,
-                      child: Text(
-                        doc.title,
-                        style: TextStyle(
-                          fontSize: 31,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -1,
-                          color: p.label,
+                    ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 15, 16, 25),
+                      children: [
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: IconTile(icon!.$1, icon.$2, size: 73),
                         ),
-                      ),
-                    ),
-                    const SizedBox(height: 17),
-                    const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 6),
-                      child: SectionTitle('Details'),
-                    ),
-                    const SizedBox(height: 8),
-                    if (doc.fields.isEmpty && doc.notes.isEmpty)
-                      const Group(
-                        children: [VaultRow(title: 'No details added')],
-                      )
-                    else
-                      Group(
-                        children: [
-                          for (var i = 0; i < doc.fields.length; i++)
-                            _FieldRow(
-                              field: doc.fields[i],
-                              revealed: _revealed.contains(i),
-                              toggle: () => setState(() {
-                                if (!_revealed.remove(i)) _revealed.add(i);
-                              }),
+                        const SizedBox(height: 7),
+                        Semantics(
+                          header: true,
+                          child: Text(
+                            doc.title,
+                            style: TextStyle(
+                              fontSize: 31,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -1,
+                              color: p.label,
                             ),
-                          if (doc.notes.isNotEmpty)
-                            VaultRow(title: 'Notes', subtitle: doc.notes),
-                        ],
-                      ),
-                    const SizedBox(height: 12),
-                    Padding(
-                      padding: const EdgeInsets.only(left: 6),
-                      child: SectionTitle(
-                        'Attachments',
-                        action: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (doc.attachments.length > 1)
-                              Semantics(
-                                label: 'Reorder attachments',
-                                child: CupertinoButton(
+                          ),
+                        ),
+                        const SizedBox(height: 17),
+                        const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 6),
+                          child: SectionTitle('Details'),
+                        ),
+                        const SizedBox(height: 8),
+                        if (doc.fields.isEmpty && doc.notes.isEmpty)
+                          const Group(
+                            children: [VaultRow(title: 'No details added')],
+                          )
+                        else
+                          Group(
+                            children: [
+                              for (var i = 0; i < doc.fields.length; i++)
+                                _FieldRow(
+                                  field: doc.fields[i],
+                                  revealed: _revealed.contains(i),
+                                  toggle: () => setState(() {
+                                    if (!_revealed.remove(i)) _revealed.add(i);
+                                  }),
+                                  copy: () => copyValue(doc.fields[i].value),
+                                ),
+                              if (doc.notes.isNotEmpty)
+                                Semantics(
+                                  hint: 'Copy notes',
+                                  child: VaultRow(
+                                    title: 'Notes',
+                                    subtitle: doc.notes,
+                                    onTap: () => copyValue(doc.notes),
+                                    trailing: Icon(
+                                      CupertinoIcons.doc_on_doc,
+                                      color: p.blue,
+                                      size: 16,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        const SizedBox(height: 12),
+                        Padding(
+                          padding: const EdgeInsets.only(left: 6),
+                          child: SectionTitle(
+                            'Attachments',
+                            action: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (doc.attachments.length > 1)
+                                  Semantics(
+                                    label: 'Reorder attachments',
+                                    child: CupertinoButton(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                      ),
+                                      onPressed: _working
+                                          ? null
+                                          : () => reorder(doc),
+                                      child: const Icon(
+                                        CupertinoIcons.arrow_up_arrow_down,
+                                        size: 17,
+                                      ),
+                                    ),
+                                  ),
+                                CupertinoButton(
                                   padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
+                                    horizontal: 6,
                                   ),
                                   onPressed: _working
                                       ? null
-                                      : () => reorder(doc),
-                                  child: const Icon(
-                                    CupertinoIcons.arrow_up_arrow_down,
-                                    size: 17,
-                                  ),
+                                      : () => addAttachment(doc),
+                                  child: const Text('+ Add'),
                                 ),
-                              ),
-                            CupertinoButton(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                              ),
-                              onPressed: _working
-                                  ? null
-                                  : () => addAttachment(doc),
-                              child: const Text('+ Add'),
+                              ],
                             ),
+                          ),
+                        ),
+                        if (_error case final message?) ErrorText(message),
+                        if (_working)
+                          const Padding(
+                            padding: EdgeInsets.only(bottom: 8),
+                            child: CupertinoActivityIndicator(),
+                          ),
+                        Group(
+                          indent: 65,
+                          children: [
+                            if (doc.attachments.isEmpty)
+                              const Notice(
+                                'No attachments yet',
+                                'Use Add to choose a PDF, JPEG, or PNG.',
+                                icon: CupertinoIcons.paperclip,
+                              )
+                            else
+                              for (final attachment in doc.attachments)
+                                VaultRow(
+                                  title: attachment.label,
+                                  subtitle: attachment.subtitle,
+                                  padding: 6,
+                                  leading: fileIcon(attachment.kind),
+                                  onTap: _working
+                                      ? null
+                                      : () => openAttachment(doc, attachment),
+                                ),
                           ],
                         ),
-                      ),
-                    ),
-                    if (_error case final message?) ErrorText(message),
-                    if (_working)
-                      const Padding(
-                        padding: EdgeInsets.only(bottom: 8),
-                        child: CupertinoActivityIndicator(),
-                      ),
-                    Group(
-                      indent: 65,
-                      children: [
-                        if (doc.attachments.isEmpty)
-                          const Notice(
-                            'No attachments yet',
-                            'Use Add to choose a PDF, JPEG, or PNG.',
-                            icon: CupertinoIcons.paperclip,
-                          )
-                        else
-                          for (final attachment in doc.attachments)
-                            VaultRow(
-                              title: attachment.label,
-                              subtitle: attachment.subtitle,
-                              padding: 6,
-                              leading: fileIcon(attachment.kind),
-                              onTap: _working
-                                  ? null
-                                  : () => openAttachment(doc, attachment),
-                            ),
+                        const SizedBox(height: 16),
+                        CupertinoButton(
+                          onPressed: _working
+                              ? null
+                              : () {
+                                  hideFields();
+                                  Navigator.of(context).push<String>(
+                                    CupertinoPageRoute(
+                                      builder: (_) => _DocumentForm(
+                                        driver: driver,
+                                        document: doc,
+                                      ),
+                                    ),
+                                  );
+                                },
+                          child: const Text('Edit Properties'),
+                        ),
+                        CupertinoButton(
+                          onPressed: _working
+                              ? null
+                              : () => deleteDocument(doc),
+                          child: Text(
+                            'Delete Document',
+                            style: TextStyle(color: p.danger),
+                          ),
+                        ),
                       ],
                     ),
-                    const SizedBox(height: 16),
-                    CupertinoButton(
-                      onPressed: _working
-                          ? null
-                          : () {
-                              hideFields();
-                              Navigator.of(context).push<String>(
-                                CupertinoPageRoute(
-                                  builder: (_) => _DocumentForm(
-                                    driver: driver,
-                                    document: doc,
+                    if (_copyStatus case final status?)
+                      Positioned(
+                        left: 16,
+                        right: 16,
+                        bottom: 14,
+                        child: IgnorePointer(
+                          child: Center(
+                            child: Semantics(
+                              liveRegion: true,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: p.input,
+                                  border: Border.all(color: p.separator),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                    vertical: 10,
+                                  ),
+                                  child: Text(
+                                    status,
+                                    textAlign: TextAlign.center,
                                   ),
                                 ),
-                              );
-                            },
-                      child: const Text('Edit Properties'),
-                    ),
-                    CupertinoButton(
-                      onPressed: _working ? null : () => deleteDocument(doc),
-                      child: Text(
-                        'Delete Document',
-                        style: TextStyle(color: p.danger),
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
                   ],
                 ),
         ),
@@ -627,10 +698,12 @@ class _FieldRow extends StatelessWidget {
     required this.field,
     required this.revealed,
     required this.toggle,
+    required this.copy,
   });
   final VaultField field;
   final bool revealed;
   final VoidCallback toggle;
+  final VoidCallback copy;
   @override
   Widget build(BuildContext context) {
     final p = Palette(context);
@@ -671,18 +744,12 @@ class _FieldRow extends StatelessWidget {
             Expanded(
               child: Align(
                 alignment: Alignment.centerRight,
-                child: field.kind != FieldKind.masked
-                    ? Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 9),
-                        child: valueText,
-                      )
-                    : Semantics(
-                        label: revealed
-                            ? 'Hide ${field.label}'
-                            : 'Reveal ${field.label}',
-                        excludeSemantics: !revealed,
+                child: hidden
+                    ? Semantics(
+                        label: 'Reveal ${field.label}',
+                        excludeSemantics: true,
                         button: true,
-                        onTap: hidden ? toggle : null,
+                        onTap: toggle,
                         child: CupertinoButton(
                           padding: EdgeInsets.zero,
                           minimumSize: const Size.square(44),
@@ -691,12 +758,10 @@ class _FieldRow extends StatelessWidget {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Flexible(child: valueText),
-                              if (maskedNumber || revealed) ...[
+                              if (maskedNumber) ...[
                                 const SizedBox(width: 6),
                                 Icon(
-                                  revealed
-                                      ? CupertinoIcons.eye_slash
-                                      : CupertinoIcons.eye,
+                                  CupertinoIcons.eye,
                                   color: p.blue,
                                   size: 21,
                                 ),
@@ -704,6 +769,56 @@ class _FieldRow extends StatelessWidget {
                             ],
                           ),
                         ),
+                      )
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: field.value.isEmpty
+                                ? Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 9,
+                                    ),
+                                    child: valueText,
+                                  )
+                                : Semantics(
+                                    hint: 'Copy ${field.label}',
+                                    child: CupertinoButton(
+                                      padding: EdgeInsets.zero,
+                                      minimumSize: const Size.square(44),
+                                      onPressed: copy,
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.end,
+                                        children: [
+                                          Flexible(child: valueText),
+                                          const SizedBox(width: 6),
+                                          Icon(
+                                            CupertinoIcons.doc_on_doc,
+                                            color: p.blue,
+                                            size: 16,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                          ),
+                          if (revealed)
+                            Semantics(
+                              label: 'Hide ${field.label}',
+                              child: CupertinoButton(
+                                padding: EdgeInsets.zero,
+                                minimumSize: const Size.square(44),
+                                onPressed: toggle,
+                                child: Icon(
+                                  CupertinoIcons.eye_slash,
+                                  color: p.blue,
+                                  size: 21,
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
               ),
             ),
@@ -946,6 +1061,7 @@ class _DocumentFormState extends State<_DocumentForm> {
   late final List<_FieldInput> _fields;
   final _removedFields = <_FieldInput>[];
   late RecordStyle _style;
+  DocumentIcon _icon = DocumentIcon.automatic;
   late Category _category;
   late VaultDocument? _version;
   String? _error;
@@ -1042,6 +1158,7 @@ class _DocumentFormState extends State<_DocumentForm> {
           title: doc?.title ?? _title.text.trim(),
           category: _category,
           style: doc?.style ?? _style,
+          icon: doc?.icon ?? _icon,
           fields:
               doc?.fields ??
               _fields
@@ -1161,6 +1278,23 @@ class _DocumentFormState extends State<_DocumentForm> {
                     onTap: template,
                   ),
                   _text(_title, 'Document title', maxLength: 160),
+                  VaultRow(
+                    title: 'Icon',
+                    subtitle: _icon.label,
+                    onTap: _busy
+                        ? null
+                        : () async {
+                            FocusManager.instance.primaryFocus?.unfocus();
+                            final choice = await chooseDocumentIcon(
+                              context,
+                              _style,
+                              _icon,
+                            );
+                            if (mounted && choice != null) {
+                              setState(() => _icon = choice);
+                            }
+                          },
+                  ),
                 ],
                 VaultRow(
                   title: 'Category',
@@ -1442,6 +1576,14 @@ class _AttachmentPreviewState extends State<_AttachmentPreview> {
             if (_busy) const CupertinoActivityIndicator(),
             if (_error case final error?)
               Padding(padding: pagePadding, child: ErrorText(error)),
+            if (_attachment.dimensions != null)
+              Padding(
+                padding: const EdgeInsets.all(8),
+                child: Text(
+                  _attachment.subtitle,
+                  style: TextStyle(color: p.secondary),
+                ),
+              ),
             Expanded(
               child: _attachment.kind == FileKind.pdf
                   ? PdfViewer.file(

@@ -21,6 +21,13 @@ The later account requirement adds username/password signup and sign-in alongsid
 - **Done** uses the existing encrypted save and revision check. Failed saves keep the draft, and revision conflicts require reviewing the latest version before retrying. **Edit Properties** and **Delete Document** are available on Details, alongside attachment management.
 - Compared synthetic Aadhaar editor and Add Field captures with the supplied mockup. The Flutter tests cover Unicode and field IDs through an encrypted save and reload, field removal and cancellation, retries and conflicts, masking, and a dark 320 × 600 layout with 2× text and keyboard insets.
 
+## Detail actions and attachment metadata
+
+- Tap a visible value or Notes on Details to copy its exact text. Reveal masked fields before copying. Android marks copied values as sensitive for the system clipboard preview. [Android clipboard guidance](https://developer.android.com/develop/ui/views/touch-and-input/copy-paste#sensitive-content)
+- Use **Edit → Change Icon → Done** on an existing document, or **Icon** on New Document. **Template default** restores the template icon. Custom icons are stored with encrypted document details.
+- The Add Attachment sheet, attachment list, and preview show pixel dimensions for newly uploaded JPEGs and PNGs. The app reads the dimensions on the device and stores them in the existing encrypted metadata in Turso. Older uploads without those fields continue to show file type and size.
+- Flutter 3.50.3 passed 19 tests, including clipboard interactions, icon selection and reset, and encrypted JPEG and PNG dimension round-trips after rename and reload. Flutter analysis completed with informational lints. The signed Android workflow runs after the push to `main`.
+
 ## CI and verification
 
 - [Test Kagaz](.github/workflows/test.yml) runs Flutter analysis/tests and Worker integration tests. The [run for `3ddc95e`](https://github.com/blackpirateapps/kagaz/actions/runs/48829179296) passed. The editor change passed 15 local Flutter tests. Analysis completed with informational lints.
@@ -39,3 +46,5 @@ The later account requirement adds username/password signup and sign-in alongsid
 Verify signup, passkey association, and attachment upload and preview on a physical Android device using a signed artifact and synthetic records. The deployment check covered API health and rejected credentials. iOS build and device verification are also pending. See the [verification checklist](docs/verification.md).
 
 Verify the editor with TalkBack and VoiceOver on physical devices, including masked-field announcements, keyboard navigation, and the app switcher after revealing a value.
+
+Verify copying into another app and uploading a JPEG and a PNG from the Android system picker using the signed artifact. Check that the dimensions still appear after reopening the vault.

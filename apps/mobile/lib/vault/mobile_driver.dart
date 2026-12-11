@@ -733,6 +733,7 @@ class MobileVault extends VaultDriver {
         title: doc.title,
         category: doc.category,
         style: doc.style,
+        icon: doc.icon,
         fields: doc.fields,
         tags: doc.tags,
         notes: doc.notes,

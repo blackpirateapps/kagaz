@@ -328,13 +328,67 @@ Future<bool> confirm(
     ) ??
     false;
 
-(IconData, TileTone) recordIcon(RecordStyle style) => switch (style) {
+(IconData, TileTone) recordIcon(RecordStyle style, DocumentIcon icon) =>
+    switch (icon) {
+      DocumentIcon.automatic => _templateIcon(style),
+      DocumentIcon.document => (CupertinoIcons.doc, TileTone.blue),
+      DocumentIcon.idCard => (
+        CupertinoIcons.person_crop_rectangle,
+        TileTone.violet,
+      ),
+      DocumentIcon.form => (CupertinoIcons.doc_text, TileTone.orange),
+      DocumentIcon.signature => (CupertinoIcons.signature, TileTone.green),
+      DocumentIcon.photo => (CupertinoIcons.photo, TileTone.blue),
+      DocumentIcon.certificate => (CupertinoIcons.rosette, TileTone.orange),
+      DocumentIcon.briefcase => (CupertinoIcons.briefcase, TileTone.violet),
+      DocumentIcon.medical => (CupertinoIcons.heart, TileTone.red),
+    };
+
+(IconData, TileTone) _templateIcon(RecordStyle style) => switch (style) {
   RecordStyle.aadhaar => (CupertinoIcons.person_crop_rectangle, TileTone.blue),
   RecordStyle.pan => (CupertinoIcons.person_crop_rectangle, TileTone.violet),
   RecordStyle.form => (CupertinoIcons.doc_text, TileTone.orange),
   RecordStyle.signature => (CupertinoIcons.signature, TileTone.green),
   RecordStyle.blank => (CupertinoIcons.doc, TileTone.blue),
 };
+
+Future<DocumentIcon?> chooseDocumentIcon(
+  BuildContext context,
+  RecordStyle style,
+  DocumentIcon selected,
+) => showCupertinoModalPopup<DocumentIcon>(
+  context: context,
+  builder: (context) => VaultSheet(
+    title: 'Document Icon',
+    heightFactor: .68,
+    action: const SizedBox.shrink(),
+    body: Group(
+      indent: 65,
+      children: [
+        for (final option in DocumentIcon.values)
+          Semantics(
+            selected: option == selected,
+            child: VaultRow(
+              title: option.label,
+              leading: IconTile(
+                recordIcon(style, option).$1,
+                recordIcon(style, option).$2,
+                size: 38,
+              ),
+              trailing: option == selected
+                  ? Icon(
+                      CupertinoIcons.check_mark,
+                      color: Palette(context).blue,
+                    )
+                  : const SizedBox.shrink(),
+              padding: 6,
+              onTap: () => Navigator.pop(context, option),
+            ),
+          ),
+      ],
+    ),
+  ),
+);
 
 class VaultSheet extends StatelessWidget {
   const VaultSheet({

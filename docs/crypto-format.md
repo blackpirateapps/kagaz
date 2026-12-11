@@ -19,9 +19,9 @@ The vault ID is the stable account ID. Use the following purposes:
 | `password-key` | Argon2id wrapping key | Vault | Vault key. Parameters are revision, Base64url salt, ops, memory in bytes, in that order. |
 | `recovery-key` | Recovery secret | Vault | Vault key |
 | `document-key` | Vault key | Vault, document | Document key |
-| `document-details` | Document key | Vault, document | Title, category, style, fields, tags, notes, ordered attachment IDs |
+| `document-details` | Document key | Vault, document | Title, category, style, optional `icon` override, fields, tags, notes, ordered attachment IDs |
 | `attachment-key` | Document key | Vault, document, attachment | Attachment key |
-| `attachment-metadata` | Document key | Vault, document, attachment | Label, original name, MIME type, plaintext byte length |
+| `attachment-metadata` | Document key | Vault, document, attachment | Label, original name, MIME type, plaintext byte length, optional integer `width` and `height` in pixels for JPEG and PNG |
 | `attachment-file` | Attachment key | Vault, document, attachment | Secretstream AAD for every frame |
 
 The password envelope is a JSON object containing `version: 1`, `revision`, `salt`, `ops`, `mem`, and `wrapped`. Argon2id v1.3 uses a new 16-byte salt, **2 operations and 67,108,864 bytes** by default, with output length 32. The reader enforces version, positive 31-bit revision, exact salt and envelope lengths, ops 2–4, and memory 64–128 MiB before derivation. The passphrase is encoded as UTF-8 as entered. The KDF runs in a Dart isolate. The interactive parameters are pinned as a baseline. Performance on a representative low-end Android device remains to be measured.

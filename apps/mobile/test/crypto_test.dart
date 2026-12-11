@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kagaz/vault/api.dart';
 import 'package:kagaz/vault/crypto.dart';
+import 'package:kagaz/vault/driver.dart';
 import 'package:kagaz/vault/models.dart';
 import 'package:kagaz/vault/platform.dart';
 import 'package:kagaz/vault/repository.dart';
@@ -15,16 +16,38 @@ class _DocumentApi extends VaultApi {
 
   late Json row;
   late Json patch;
+  final attachments = <String, Json>{};
 
   @override
   Stream<Json> pages(String route) async* {
     if (route == 'documents') yield row;
+    if (route == 'documents/${row['id']}/attachments') {
+      yield* Stream.fromIterable(attachments.values);
+    }
   }
 
   @override
   Future<Json> json(String method, String route, [Json? payload]) async {
     if (method == 'POST' && route == 'documents') {
       return row = {...payload!, 'revision': 1};
+    }
+    final attachmentRoute = 'documents/${row['id']}/attachments';
+    if (method == 'POST' && route == attachmentRoute) {
+      return attachments[payload!['id'] as String] = {
+        ...payload,
+        'revision': 1,
+        'state': 'committed',
+      };
+    }
+    if (method == 'PATCH' && route.startsWith('$attachmentRoute/')) {
+      final id = route.split('/').last;
+      final previous = attachments[id]!;
+      expect(payload!['expectedRevision'], previous['revision']);
+      return attachments[id] = {
+        ...previous,
+        'metadata': payload['metadata'],
+        'revision': (previous['revision'] as int) + 1,
+      };
     }
     expect((method, route), ('PATCH', 'documents/${row['id']}'));
     patch = payload!;
@@ -37,7 +60,17 @@ class _DocumentApi extends VaultApi {
   }
 }
 
+class _AttachmentDevice extends DeviceServices {
+  _AttachmentDevice(this.directory);
+
+  final Directory directory;
+
+  @override
+  Future<Directory> storage() async => directory;
+}
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late VaultCrypto crypto;
   const context = CryptoContext('vault-123', 'document-456', 'attachment-789');
   setUpAll(() async => crypto = VaultCrypto(await SodiumSumoInit.init()));
@@ -82,57 +115,142 @@ void main() {
     );
   });
 
+  test('encrypted document updates round-trip stable IDs, Unicode, and custom icons', () async {
+    final api = _DocumentApi();
+    addTearDown(api.dispose);
+    final repo = VaultRepository(
+      api,
+      crypto,
+      DeviceServices(),
+      'test-vault',
+      crypto.key(),
+    );
+    addTearDown(repo.close);
+
+    final older = await repo.save(
+      const VaultDocument(
+        id: '',
+        title: 'Aadhaar Card',
+        category: Category.identity,
+        style: RecordStyle.aadhaar,
+        fields: [VaultField('Name', 'Ananya Sharma')],
+      ),
+    );
+    expect(older.fields.single.id, isNull);
+    expect(older.icon, DocumentIcon.automatic);
+
+    final fieldId = crypto.id();
+    await repo.save(
+      VaultDocument(
+        id: older.id,
+        title: older.title,
+        category: older.category,
+        style: older.style,
+        icon: DocumentIcon.medical,
+        revision: older.revision,
+        fields: [
+          ...older.fields,
+          VaultField('हिंदी नाम', 'अनन्या शर्मा', FieldKind.text, fieldId),
+        ],
+      ),
+    );
+
+    expect(api.patch.keys, unorderedEquals(['details', 'expectedRevision']));
+    expect(api.patch['details'], isNot(contains(fieldId)));
+    expect(api.patch['details'], isNot(contains('अनन्या शर्मा')));
+    final reopened = (await repo.load()).single;
+    expect(reopened.icon, DocumentIcon.medical);
+    expect(reopened.style, RecordStyle.aadhaar);
+    expect(reopened.fields.first.label, 'Name');
+    expect(reopened.fields.last.toJson(), {
+      'label': 'हिंदी नाम',
+      'value': 'अनन्या शर्मा',
+      'kind': 'text',
+      'id': fieldId,
+    });
+  });
+
   test(
-    'encrypted document updates round-trip stable IDs and Unicode',
+    'image dimensions are read locally and survive encrypted upload and rename',
     () async {
       final api = _DocumentApi();
       addTearDown(api.dispose);
+      final directory = await Directory.systemTemp.createTemp(
+        'kagaz-dimensions-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final vaultKey = crypto.key();
       final repo = VaultRepository(
         api,
         crypto,
-        DeviceServices(),
+        _AttachmentDevice(directory),
         'test-vault',
-        crypto.key(),
+        vaultKey,
       );
       addTearDown(repo.close);
 
-      final older = await repo.save(
+      final doc = await repo.save(
         const VaultDocument(
           id: '',
-          title: 'Aadhaar Card',
-          category: Category.identity,
-          style: RecordStyle.aadhaar,
-          fields: [VaultField('Name', 'Ananya Sharma')],
+          title: 'Image samples',
+          category: Category.other,
+          style: RecordStyle.blank,
         ),
       );
-      expect(older.fields.single.id, isNull);
-
-      final fieldId = crypto.id();
-      await repo.save(
-        VaultDocument(
-          id: older.id,
-          title: older.title,
-          category: older.category,
-          style: older.style,
-          revision: older.revision,
-          fields: [
-            ...older.fields,
-            VaultField('हिंदी नाम', 'अनन्या शर्मा', FieldKind.text, fieldId),
-          ],
-        ),
+      final png = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAcAAAAFAQMAAACzVGSbAAAAA1BMVEX/AAAZ4gk3AAAAC0lEQVQI12NggAEAAAoAAef42voAAAAASUVORK5CYII=',
       );
-
-      expect(api.patch.keys, unorderedEquals(['details', 'expectedRevision']));
-      expect(api.patch['details'], isNot(contains(fieldId)));
-      expect(api.patch['details'], isNot(contains('अनन्या शर्मा')));
+      final jpeg = base64Decode(
+        '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/wAALCAADAAsBAREA/8QAFQABAQAAAAAAAAAAAAAAAAAAAAj/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAA/AI6H/9k=',
+      );
+      for (final (bytes, kind, dimensions) in [
+        (png, FileKind.png, (width: 7, height: 5)),
+        (jpeg, FileKind.jpeg, (width: 11, height: 3)),
+      ]) {
+        final selection = await SelectedAttachment.inspect(
+          'image.${kind.extension}',
+          kind,
+          bytes.length,
+          () => Stream.value(bytes),
+        );
+        expect(selection.dimensions, dimensions);
+        final uploaded = await repo.attach(
+          doc.id,
+          selection,
+          'Image',
+          TransferControl(),
+          (_) {},
+        );
+        expect(uploaded.dimensions, dimensions);
+        expect(api.attachments[uploaded.id]!.keys, isNot(contains('width')));
+        expect(api.attachments[uploaded.id]!.keys, isNot(contains('height')));
+        final renamed = await repo.rename(doc.id, uploaded, kind.label);
+        expect(renamed.dimensions, dimensions);
+      }
+      await repo.attach(
+        doc.id,
+        SelectedAttachment(
+          'older.png',
+          FileKind.png,
+          png.length,
+          () => Stream.value(png),
+        ),
+        'Older image',
+        TransferControl(),
+        (_) {},
+      );
       final reopened = (await repo.load()).single;
-      expect(reopened.fields.first.label, 'Name');
-      expect(reopened.fields.last.toJson(), {
-        'label': 'हिंदी नाम',
-        'value': 'अनन्या शर्मा',
-        'kind': 'text',
-        'id': fieldId,
-      });
+      expect(
+        {
+          for (final attachment in reopened.attachments)
+            attachment.label: attachment.dimensions,
+        },
+        {
+          'PNG': (width: 7, height: 5),
+          'JPG': (width: 11, height: 3),
+          'Older image': null,
+        },
+      );
     },
   );
 

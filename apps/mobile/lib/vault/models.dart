@@ -12,6 +12,21 @@ enum Category {
 
 enum RecordStyle { aadhaar, pan, form, signature, blank }
 
+enum DocumentIcon {
+  automatic('Template default'),
+  document('Document'),
+  idCard('ID card'),
+  form('Form'),
+  signature('Signature'),
+  photo('Photo'),
+  certificate('Certificate'),
+  briefcase('Briefcase'),
+  medical('Medical');
+
+  const DocumentIcon(this.label);
+  final String label;
+}
+
 enum FieldKind {
   text('Text'),
   date('Date'),
@@ -78,6 +93,18 @@ String formatBytes(int size) {
   return '$size B';
 }
 
+typedef ImageDimensions = ({int width, int height});
+
+String attachmentSubtitle(
+  FileKind kind,
+  int size,
+  ImageDimensions? dimensions,
+) => [
+  kind.label,
+  formatBytes(size),
+  if (dimensions != null) '${dimensions.width} × ${dimensions.height} px',
+].join(' · ');
+
 class Attachment {
   const Attachment({
     required this.id,
@@ -85,6 +112,7 @@ class Attachment {
     required this.filename,
     required this.kind,
     required this.size,
+    this.dimensions,
     this.revision = 1,
   });
   final String id;
@@ -92,14 +120,19 @@ class Attachment {
   final String filename;
   final FileKind kind;
   final int size;
+  final ImageDimensions? dimensions;
   final int revision;
-  String get subtitle => '${kind.label} · ${formatBytes(size)}';
+  String get subtitle => attachmentSubtitle(kind, size, dimensions);
 
   Map<String, Object> content() => {
     'label': label,
     'filename': filename,
     'mime': kind.mime,
     'size': size,
+    if (dimensions case final image?) ...{
+      'width': image.width,
+      'height': image.height,
+    },
   };
 }
 
@@ -109,6 +142,7 @@ class VaultDocument {
     required this.title,
     required this.category,
     required this.style,
+    this.icon = DocumentIcon.automatic,
     this.fields = const [],
     this.tags = const [],
     this.notes = '',
@@ -120,6 +154,7 @@ class VaultDocument {
   final String title;
   final Category category;
   final RecordStyle style;
+  final DocumentIcon icon;
   final List<VaultField> fields;
   final List<String> tags;
   final String notes;
@@ -131,6 +166,7 @@ class VaultDocument {
     'title': title,
     'category': category.name,
     'style': style.name,
+    if (icon != DocumentIcon.automatic) 'icon': icon.name,
     'fields': fields.map((f) => f.toJson()).toList(),
     'tags': tags,
     'notes': notes,

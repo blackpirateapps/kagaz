@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
@@ -12,12 +13,54 @@ enum Appearance { system, light, dark }
 typedef AccountPasswordPrompt = Future<String?> Function();
 
 class SelectedAttachment {
-  const SelectedAttachment(this.name, this.kind, this.size, this.open);
+  const SelectedAttachment(
+    this.name,
+    this.kind,
+    this.size,
+    this.open, {
+    this.dimensions,
+  });
   final String name;
   final FileKind kind;
   final int size;
   final Stream<List<int>> Function() open;
-  String get subtitle => '${kind.label} · ${formatBytes(size)}';
+  final ImageDimensions? dimensions;
+  String get subtitle => attachmentSubtitle(kind, size, dimensions);
+
+  static Future<SelectedAttachment> inspect(
+    String name,
+    FileKind kind,
+    int size,
+    Stream<List<int>> Function() open,
+  ) async {
+    if (kind == FileKind.pdf) return SelectedAttachment(name, kind, size, open);
+
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in open()) {
+      if (chunk.length > size - bytes.length) {
+        throw const VaultException('The file size changed. Choose it again.');
+      }
+      bytes.add(chunk);
+    }
+    if (bytes.length != size) {
+      throw const VaultException('The file size changed. Choose it again.');
+    }
+    final buffer = await ImmutableBuffer.fromUint8List(bytes.takeBytes());
+    ImageDimensions? dimensions;
+    try {
+      final descriptor = await ImageDescriptor.encoded(buffer);
+      try {
+        dimensions = (width: descriptor.width, height: descriptor.height);
+      } finally {
+        descriptor.dispose();
+      }
+    } on Exception {
+      // Keep files with unreadable image headers attachable.
+    } finally {
+      buffer.dispose();
+    }
+    return SelectedAttachment(name, kind, size, open, dimensions: dimensions);
+  }
 }
 
 class PasskeyInfo {

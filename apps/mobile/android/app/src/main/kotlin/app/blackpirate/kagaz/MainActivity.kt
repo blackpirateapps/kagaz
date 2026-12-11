@@ -1,9 +1,14 @@
 package app.blackpirate.kagaz
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.PersistableBundle
 import android.provider.OpenableColumns
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterFragmentActivity
@@ -30,6 +35,19 @@ class MainActivity : FlutterFragmentActivity() {
             .setMethodCallHandler { call, result ->
                 if (call.method == "pick") {
                     pick(result)
+                    return@setMethodCallHandler
+                }
+                if (call.method == "copyDocumentValue") {
+                    try {
+                        val clip = ClipData.newPlainText("Kagaz", call.arguments as String)
+                        clip.description.extras = PersistableBundle().apply {
+                            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                        }
+                        requireNotNull(getSystemService(ClipboardManager::class.java)).setPrimaryClip(clip)
+                        result.success(Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+                    } catch (_: Exception) {
+                        result.error("clipboard_unavailable", "Could not copy the value.", null)
+                    }
                     return@setMethodCallHandler
                 }
                 io.execute {

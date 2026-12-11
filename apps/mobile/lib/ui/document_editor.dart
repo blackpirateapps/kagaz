@@ -35,12 +35,14 @@ class _DocumentEditorState extends State<DocumentEditor>
   ];
   late final _fields = _initialFields.toList();
   late var _version = widget.document;
+  DocumentIcon? _iconDraft;
   final _revealed = <String>{};
   String? _titleError, _saveError;
   bool _busy = false, _conflict = false, _confirmingDiscard = false;
 
   bool get _dirty {
     if (_title.text != widget.document.title ||
+        (_iconDraft ?? widget.document.icon) != widget.document.icon ||
         _fields.length != _initialFields.length) {
       return true;
     }
@@ -77,6 +79,19 @@ class _DocumentEditorState extends State<DocumentEditor>
 
   void _hideFields() {
     if (_revealed.isNotEmpty) setState(_revealed.clear);
+  }
+
+  Future<void> _changeIcon() async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    _hideFields();
+    final choice = await chooseDocumentIcon(
+      context,
+      _version.style,
+      _iconDraft ?? _version.icon,
+    );
+    if (mounted && choice != null) {
+      setState(() => _iconDraft = choice == _version.icon ? null : choice);
+    }
   }
 
   Future<void> _cancel() async {
@@ -141,6 +156,7 @@ class _DocumentEditorState extends State<DocumentEditor>
           title: title,
           category: _version.category,
           style: _version.style,
+          icon: _iconDraft ?? _version.icon,
           fields: List.unmodifiable(_fields),
           tags: _version.tags,
           notes: _version.notes,
@@ -186,6 +202,7 @@ class _DocumentEditorState extends State<DocumentEditor>
         context,
         'Latest version: ${latest.title}',
         [
+          if (_iconDraft != null) 'Icon: ${latest.icon.label}',
           for (final field in latest.fields)
             '${field.label}: ${field.kind == FieldKind.masked ? 'Hidden' : field.value}',
         ].join('\n'),
@@ -209,7 +226,10 @@ class _DocumentEditorState extends State<DocumentEditor>
   @override
   Widget build(BuildContext context) {
     final p = Palette(context);
-    final (icon, tone) = recordIcon(_version.style);
+    final (icon, tone) = recordIcon(
+      _version.style,
+      _iconDraft ?? _version.icon,
+    );
     return PopScope<void>(
       canPop: !_busy && !_dirty,
       onPopInvokedWithResult: (didPop, _) {
@@ -274,7 +294,18 @@ class _DocumentEditorState extends State<DocumentEditor>
                 alignment: AlignmentDirectional.centerStart,
                 child: Padding(
                   padding: const EdgeInsetsDirectional.only(start: 4),
-                  child: IconTile(icon, tone, size: 74),
+                  child: CupertinoButton(
+                    padding: EdgeInsets.zero,
+                    onPressed: _busy ? null : _changeIcon,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconTile(icon, tone, size: 74),
+                        const SizedBox(width: 12),
+                        const Flexible(child: Text('Change Icon')),
+                      ],
+                    ),
+                  ),
                 ),
               ),
               const SizedBox(height: 17),
