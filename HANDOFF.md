@@ -1,0 +1,33 @@
+# Kagaz AI handoff
+
+Kagaz is an invite-only encrypted document vault. Read [AGENTS.md](AGENTS.md) before working here. Start from `main` in [blackpirateapps/kagaz](https://github.com/blackpirateapps/kagaz).
+
+## Where to work
+
+| Area | Location |
+| --- | --- |
+| Flutter screens and light/dark theme | `apps/mobile/lib/ui/` |
+| Vault state, cryptography, API, and device integration | `apps/mobile/lib/vault/` |
+| Flutter tests | `apps/mobile/test/` |
+| Cloudflare Worker, migrations, and API tests | `services/api/` |
+| Operator setup and protocol | [docs/setup.md](docs/setup.md), [docs/api.md](docs/api.md), [docs/crypto-format.md](docs/crypto-format.md) |
+| Original design materials | [Build brief](Document_Vault_Coding_Agent_Prompt.md), [three-screen mockup](Three-Screen%20iOS%20Document%20Vault.png) |
+
+The later account requirement adds username/password signup and sign-in alongside passkeys. Both signup methods require an invitation. The account password goes to the Worker over HTTPS and has a salted scrypt verifier. The separate vault passphrase derives the encryption key on the device. The first account follows the same invite flow as later accounts.
+
+## CI and verification
+
+- [Test Kagaz](.github/workflows/test.yml) runs Flutter analysis/tests and Worker integration tests. The [run for `3ddc95e`](https://github.com/blackpirateapps/kagaz/actions/runs/48829179296) passed. The last local Flutter run passed nine tests.
+- [Build signed Android APKs](.github/workflows/build-apk.yml) runs on pushes to `main` and manual dispatch. GitHub installs the Android SDK and runs Flutter 3.50.3 on JDK 21. JDK 21 addresses a release lint crash triggered by `List.removeLast()` on JDK 17. The [run for `3ddc95e`](https://github.com/blackpirateapps/kagaz/actions/runs/48829179500) succeeded and uploaded signed APKs for `arm64-v8a`, `armeabi-v7a`, and `x86_64`.
+- GitHub signing uses the repository secrets `KAGAZ_KEYSTORE_BASE64`, `KAGAZ_KEYSTORE_PASSWORD`, `KAGAZ_KEY_ALIAS`, and `KAGAZ_KEY_PASSWORD`. The build reads `KAGAZ_API_ORIGIN` from a repository secret, with a variable as a fallback. The current setting targets staging.
+
+## Staging
+
+- Worker `kagaz-api-staging` serves [kagaz-staging.blackpiratex.com](https://kagaz-staging.blackpiratex.com/v1/health). The health endpoint returned `{"ok":true}`. An unregistered synthetic account received the expected `401 account_credentials_invalid` response from password sign-in.
+- The Worker uses the private R2 Standard bucket `kagaz-private-staging`, the Turso libSQL database `kagaz-staging`, and a reconciliation cron that runs every five minutes. Both SQL migrations have been applied. Cloudflare stores `TURSO_URL` and `TURSO_TOKEN` as Worker secrets.
+- The last staging deploy used the ignored local file `services/api/.wrangler/kagaz-staging.toml`. In a fresh checkout, restore the staging custom domain and passkey variables before redeploying. See [deployment setup](docs/setup.md). [Android Digital Asset Links](https://kagaz-staging.blackpiratex.com/.well-known/assetlinks.json) serves the configured release signing association.
+- Create an account in the installed app under **Create account with invite**. An operator can generate a fresh single-use code with `npm run invite -- 30` in `services/api`, using the staging database connection in the environment.
+
+## Pending verification
+
+Verify signup, passkey association, and attachment upload and preview on a physical Android device using a signed artifact and synthetic records. The deployment check covered API health and rejected credentials. iOS build and device verification are also pending. See the [verification checklist](docs/verification.md).
