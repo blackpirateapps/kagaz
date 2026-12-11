@@ -2,7 +2,7 @@
 
 ## Toolchain
 
-Use Flutter **3.50.3** with Dart **3.14.3** from the Flutter stable archive, Java 17 or later, Android SDK Platform 36, and Android NDK **28.2.13676358**. The app targets Android API 36 and runs on Android 9 and newer. Android passkey availability also depends on the credential provider and OS. Node 22 and npm run the Worker tools. The app and Worker lockfiles pin dependencies.
+Use Flutter **3.50.3** with Dart **3.14.3** from the Flutter stable archive, Java 21 for the Android build, Android SDK Platform 36, and Android NDK **28.2.13676358**. The app targets Android API 36 and runs on Android 9 and newer. Android passkey availability also depends on the credential provider and OS. Node 22 and npm run the Worker tools. The app and Worker lockfiles pin dependencies.
 
 ## Run the Worker and the private R2 emulator
 
