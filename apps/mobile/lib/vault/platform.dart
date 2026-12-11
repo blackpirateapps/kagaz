@@ -1,0 +1,224 @@
+import 'dart:io';
+
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:local_auth/local_auth.dart';
+import 'package:passkeys/authenticator.dart';
+import 'package:passkeys/types.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'crypto.dart';
+import 'driver.dart';
+import 'models.dart';
+
+class DeviceServices {
+  static const _platform = MethodChannel('app.blackpirate.kagaz/device');
+  static const _iosDeviceOnly = IOSOptions(
+    accessibility: KeychainAccessibility.unlocked_this_device,
+  );
+  final _storage = const FlutterSecureStorage(iOptions: _iosDeviceOnly);
+  final _biometricStorage = const FlutterSecureStorage(
+    aOptions: AndroidOptions.biometric(
+      enforceBiometrics: true,
+      biometricType: AndroidBiometricType.strongBiometricOnly,
+      requireBiometricsPerOperation: true,
+      storageNamespace: 'kagaz.biometric',
+      biometricPromptTitle: 'Unlock Vault',
+    ),
+    iOptions: IOSOptions(
+      accessibility: KeychainAccessibility.passcode,
+      accessControlFlags: [AccessControlFlag.biometryCurrentSet],
+    ),
+  );
+  late final _preferences = SharedPreferencesAsync();
+  late final _passkeys = PasskeyAuthenticator();
+
+  Future<String?> session() => _storage.read(key: 'session-v1');
+  Future<void> setSession(String? value) => value == null
+      ? _storage.delete(key: 'session-v1')
+      : _storage.write(key: 'session-v1', value: value);
+  Future<String?> cachedKey(String account) =>
+      _biometricStorage.read(key: 'vault.$account');
+  Future<void> setCachedKey(String account, String? value) => value == null
+      ? _biometricStorage.delete(key: 'vault.$account')
+      : _biometricStorage.write(key: 'vault.$account', value: value);
+  Future<bool> biometricsAvailable() async {
+    try {
+      final enrolled = await LocalAuthentication().getAvailableBiometrics();
+      return Platform.isIOS
+          ? enrolled.isNotEmpty
+          : enrolled.contains(BiometricType.strong);
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<bool> cacheEnabled(String account) async =>
+      await _preferences.getBool('biometric.$account') ?? false;
+  Future<void> setCacheEnabled(String account, bool enabled) =>
+      _preferences.setBool('biometric.$account', enabled);
+  Future<Appearance> appearance() async {
+    final setting = await _preferences.getString('appearance');
+    return Appearance.values.where((a) => a.name == setting).firstOrNull ??
+        Appearance.system;
+  }
+
+  Future<void> setAppearance(Appearance setting) =>
+      _preferences.setString('appearance', setting.name);
+
+  Future<Json> usePasskey(Json options, {required bool register}) async {
+    try {
+      if (register) {
+        final result = await _passkeys.register(
+          RegisterRequestType.fromJson(options),
+        );
+        return result.toJson();
+      }
+      final result = await _passkeys.authenticate(
+        AuthenticateRequestType.fromJson(options),
+      );
+      return result.toJson();
+    } on PasskeyAuthCancelledException {
+      throw const VaultException(
+        'Passkey verification was cancelled. You can try again.',
+      );
+    } on DomainNotAssociatedException {
+      throw const VaultException(
+        'This app build is not associated with the vault’s passkey domain.',
+      );
+    } on MissingGoogleSignInException {
+      throw const VaultException(
+        'Sign in to an Android credential provider to use passkeys.',
+      );
+    } on NoCredentialsAvailableException {
+      throw const VaultException(
+        'No passkey is available. Try your backup passkey or another signed-in device.',
+      );
+    } on AuthenticatorException {
+      throw const VaultException(
+        'The passkey provider is unavailable. Check your screen lock and credential provider.',
+      );
+    } on PlatformException {
+      throw const VaultException(
+        'The device could not open its passkey provider. Try again.',
+      );
+    }
+  }
+
+  Future<Directory> storage() async {
+    final support = await getApplicationSupportDirectory();
+    return Directory('${support.path}/kagaz-ciphertext')
+        .create(recursive: true);
+  }
+
+  Future<Directory> previews() async {
+    final temp = await getTemporaryDirectory();
+    return Directory('${temp.path}/kagaz-previews').create(recursive: true);
+  }
+
+  Future<void> clearShares() async {
+    final temp = await getTemporaryDirectory();
+    final directory = Directory('${temp.path}/share_plus');
+    if (await directory.exists()) await directory.delete(recursive: true);
+  }
+
+  Future<SelectedAttachment?> pick() async {
+    try {
+      if (Platform.isAndroid) return await _pickAndroid();
+      const types = XTypeGroup(
+        label: 'Documents and images',
+        extensions: ['pdf', 'jpg', 'jpeg', 'png'],
+        uniformTypeIdentifiers: ['com.adobe.pdf', 'public.jpeg', 'public.png'],
+      );
+      final file = await openFile(acceptedTypeGroups: [types]);
+      if (file == null) return null;
+      final length = _size(await file.length());
+      final kind = FileKind.detect(
+        await file
+            .openRead(0, length < 8 ? length : 8)
+            .first
+            .then(Uint8List.fromList),
+      );
+      return SelectedAttachment(file.name, kind, length, file.openRead);
+    } on VaultException {
+      rethrow;
+    } on Exception {
+      throw const VaultException(
+        'The selected file could not be read. Choose it again from Files.',
+      );
+    }
+  }
+
+  Future<SelectedAttachment?> _pickAndroid() async {
+    final file = await _platform.invokeMapMethod<String, Object?>('pick');
+    if (file == null) return null;
+    final length = _size(file['size'] as int);
+    final token = file['id'] as String;
+    final header = await _platform.invokeMethod<Uint8List>('header', token);
+    if (header == null)
+      throw const VaultException(
+        'The selected file could not be read. Choose it again.',
+      );
+    final kind = FileKind.detect(header);
+    return SelectedAttachment(
+      file['name'] as String,
+      kind,
+      length,
+      () => _read(token),
+    );
+  }
+
+  static int _size(int value) {
+    if (value <= 0 || value > VaultCrypto.maxPlaintext) {
+      throw const VaultException(
+        'Choose a non-empty file up to 25 MiB with a known size.',
+      );
+    }
+    return value;
+  }
+
+  Stream<List<int>> _read(String token) async* {
+    await _platform.invokeMethod<void>('beginRead', token);
+    try {
+      while (true) {
+        final chunk = await _platform.invokeMethod<Uint8List>(
+          'readChunk',
+          token,
+        );
+        if (chunk == null || chunk.isEmpty) return;
+        yield chunk;
+      }
+    } finally {
+      await _platform.invokeMethod<void>('endRead', token);
+    }
+  }
+
+  Future<void> releaseSelection() async {
+    if (Platform.isAndroid) await _platform.invokeMethod<void>('release');
+  }
+
+  Future<void> share(File file, Attachment attachment, Rect? origin) async {
+    await SharePlus.instance.share(
+      ShareParams(
+        files: [XFile(file.path, mimeType: attachment.kind.mime)],
+        sharePositionOrigin: origin ?? const Rect.fromLTWH(1, 1, 1, 1),
+        fileNameOverrides: [safeFilename(attachment.filename, attachment.kind)],
+      ),
+    );
+  }
+}
+
+String safeFilename(String filename, FileKind kind) {
+  final cleaned = filename
+      .replaceAll(RegExp(r'[\x00-\x1f\x7f/\\]'), '_')
+      .trim();
+  if (cleaned.isEmpty || cleaned == '.' || cleaned == '..')
+    return 'attachment.${kind.extension}';
+  final length = cleaned.runes.length;
+  if (length > 140)
+    return '${String.fromCharCodes(cleaned.runes.take(130))}.${kind.extension}';
+  return cleaned;
+}

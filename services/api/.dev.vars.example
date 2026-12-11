@@ -1,0 +1,6 @@
+TURSO_URL=http://127.0.0.1:8080
+TURSO_TOKEN=
+RP_ID=dev-vault.example.com
+ALLOWED_ORIGINS=["android:apk-key-hash:REPLACE_WITH_BASE64URL_SHA256","https://dev-vault.example.com"]
+ANDROID_ASSET_LINKS=[{"relation":["delegate_permission/common.handle_all_urls","delegate_permission/common.get_login_creds"],"target":{"namespace":"android_app","package_name":"app.blackpirate.kagaz","sha256_cert_fingerprints":["REPLACE_WITH_COLON_SEPARATED_SHA256"]}}]
+IOS_ASSOCIATED_APP_IDS=["TEAMID.app.blackpirate.kagaz"]

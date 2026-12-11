@@ -1,0 +1,170 @@
+package app.blackpirate.kagaz
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.provider.OpenableColumns
+import android.view.WindowManager
+import io.flutter.embedding.android.FlutterFragmentActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.InputStream
+import java.util.UUID
+import java.util.concurrent.Executors
+
+class MainActivity : FlutterFragmentActivity() {
+    private val io = Executors.newSingleThreadExecutor()
+    private var picker: MethodChannel.Result? = null
+    private var selection: Pair<String, Uri>? = null
+    private var reader: InputStream? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        super.onCreate(savedInstanceState)
+    }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.blackpirate.kagaz/device")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "pick") {
+                    pick(result)
+                    return@setMethodCallHandler
+                }
+                io.execute {
+                    try {
+                        val token = call.arguments as? String
+                        val value: Any? = when (call.method) {
+                            "header" -> open(token).use { input ->
+                                val bytes = ByteArray(8)
+                                var count = 0
+                                while (count < bytes.size) {
+                                    val read = input.read(bytes, count, bytes.size - count)
+                                    if (read < 0) break
+                                    count += read
+                                }
+                                bytes.copyOf(count)
+                            }
+                            "beginRead" -> {
+                                closeReader()
+                                reader = open(token)
+                                null
+                            }
+                            "readChunk" -> {
+                                require(selection?.first == token && reader != null)
+                                val buffer = ByteArray(64 * 1024)
+                                val count = reader!!.read(buffer)
+                                if (count < 0) null else buffer.copyOf(count)
+                            }
+                            "endRead" -> {
+                                if (selection?.first == token) closeReader()
+                                null
+                            }
+                            "release" -> {
+                                closeReader()
+                                selection = null
+                                null
+                            }
+                            else -> {
+                                runOnUiThread { result.notImplemented() }
+                                return@execute
+                            }
+                        }
+                        runOnUiThread { result.success(value) }
+                    } catch (_: Exception) {
+                        runOnUiThread {
+                            result.error("file_unavailable", "Choose the file again.", null)
+                        }
+                    }
+                }
+            }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun pick(result: MethodChannel.Result) {
+        if (picker != null) {
+            result.error("picker_busy", "The file picker is already open.", null)
+            return
+        }
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf", "image/jpeg", "image/png"))
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            picker = result
+            startActivityForResult(intent, PICK_FILE)
+        } catch (_: Exception) {
+            picker = null
+            result.error("picker_unavailable", "The system file picker is unavailable.", null)
+        }
+    }
+
+    @Deprecated("Flutter plugins and the system picker deliver results through this callback.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != PICK_FILE) return
+        val result = picker ?: return
+        picker = null
+        val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
+        if (uri == null) {
+            result.success(null)
+            return
+        }
+        io.execute {
+            try {
+                require(uri.scheme == "content")
+                val record = contentResolver.query(
+                    uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null
+                )?.use { cursor ->
+                    if (!cursor.moveToFirst()) null
+                    else {
+                        val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        val name = if (nameIndex < 0 || cursor.isNull(nameIndex)) {
+                            "Attachment"
+                        } else {
+                            cursor.getString(nameIndex)
+                        }
+                        val size = if (sizeIndex < 0 || cursor.isNull(sizeIndex)) -1L else cursor.getLong(sizeIndex)
+                        name to size
+                    }
+                }
+                val size = if (record != null && record.second >= 0) record.second
+                    else contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+                closeReader()
+                val token = UUID.randomUUID().toString()
+                selection = token to uri
+                runOnUiThread {
+                    result.success(mapOf("id" to token, "name" to (record?.first ?: "Attachment"), "size" to size))
+                }
+            } catch (_: Exception) {
+                runOnUiThread { result.error("file_unavailable", "Choose the file again.", null) }
+            }
+        }
+    }
+
+    private fun open(token: String?): InputStream {
+        val current = selection
+        require(current != null && current.first == token)
+        return requireNotNull(contentResolver.openInputStream(current.second))
+    }
+
+    private fun closeReader() {
+        val active = reader
+        reader = null
+        active?.close()
+    }
+
+    override fun onDestroy() {
+        io.execute { runCatching { closeReader() }; selection = null }
+        io.shutdown()
+        super.onDestroy()
+    }
+
+    private companion object {
+        const val PICK_FILE = 919
+    }
+}

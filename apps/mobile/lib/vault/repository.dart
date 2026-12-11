@@ -1,0 +1,599 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:sodium/sodium_sumo.dart';
+
+import 'api.dart';
+import 'crypto.dart';
+import 'driver.dart';
+import 'models.dart';
+import 'platform.dart';
+
+class VaultRepository {
+  VaultRepository(
+    this.api,
+    this.crypto,
+    this.device,
+    this.account,
+    this.vaultKey,
+  );
+
+  final VaultApi api;
+  final VaultCrypto crypto;
+  final DeviceServices device;
+  final String account;
+  final SecureKey vaultKey;
+  final _documentRows = <String, Json>{};
+  final _attachmentRows = <String, Json>{};
+  final _inFlight = <String, Future<Json>>{};
+  final _aborts = <String, TransferControl>{};
+  final _selections = Map<SelectedAttachment, _Pending>.identity();
+  final _previews = <String, File>{};
+  (String, Json)? _create;
+  bool _closed = false;
+
+  void checkOpen() {
+    if (_closed)
+      throw const VaultException(
+        'The vault locked. Unlock it and retry.',
+        code: 'locked',
+      );
+  }
+
+  void close() {
+    _closed = true;
+    vaultKey.dispose();
+    _documentRows.clear();
+    _attachmentRows.clear();
+    _selections.clear();
+    _create = null;
+    for (final control in _aborts.values) {
+      control.interrupt();
+    }
+    for (final file in _previews.values) {
+      unawaited(_delete(file));
+    }
+    _previews.clear();
+  }
+
+  Future<List<VaultDocument>> load() async {
+    checkOpen();
+    final documentRows = <String, Json>{};
+    final attachmentRows = <String, Json>{};
+    final docs = <VaultDocument>[];
+    await for (final record in api.pages('documents')) {
+      checkOpen();
+      final id = record['id'] as String;
+      final attachments = await api.pages('documents/$id/attachments').toList();
+      checkOpen();
+      docs.add(_decodeDocument(record, attachments));
+      documentRows[id] = record;
+      for (final attachment in attachments) {
+        attachmentRows['$id/${attachment['id']}'] = attachment;
+      }
+    }
+    checkOpen();
+    _documentRows
+      ..clear()
+      ..addAll(documentRows);
+    _attachmentRows
+      ..clear()
+      ..addAll(attachmentRows);
+    return docs;
+  }
+
+  VaultDocument _decodeDocument(Json row, List<Json> attachments) {
+    final id = row['id'] as String;
+    final context = CryptoContext(account, id);
+    final key = crypto.unwrap(
+      vaultKey,
+      row['wrappedKey'] as String,
+      context.aad('document-key'),
+    );
+    try {
+      final details = crypto.openJson(
+        key,
+        row['details'] as String,
+        context.aad('document-details'),
+      );
+      final order = (details['order'] as List).cast<String>();
+      final decoded = <String, Attachment>{
+        for (final attachment in attachments)
+          attachment['id'] as String: _decodeAttachment(id, key, attachment),
+      };
+      final sorted = <Attachment>[
+        for (final id in order)
+          if (decoded.remove(id) case final attachment?) attachment,
+        ...decoded.values,
+      ];
+      return VaultDocument(
+        id: id,
+        title: details['title'] as String,
+        category: Category.values.byName(details['category'] as String),
+        style: RecordStyle.values.byName(details['style'] as String),
+        fields: (details['fields'] as List)
+            .cast<Json>()
+            .map(VaultField.fromJson)
+            .toList(),
+        tags: (details['tags'] as List).cast<String>(),
+        notes: details['notes'] as String,
+        order: order,
+        attachments: sorted,
+        revision: row['revision'] as int,
+      );
+    } finally {
+      key.dispose();
+    }
+  }
+
+  Attachment _decodeAttachment(String doc, SecureKey key, Json row) {
+    final id = row['id'] as String;
+    final context = CryptoContext(account, doc, id);
+    final metadata = crypto.openJson(
+      key,
+      row['metadata'] as String,
+      context.aad('attachment-metadata'),
+    );
+    return Attachment(
+      id: id,
+      label: metadata['label'] as String,
+      filename: metadata['filename'] as String,
+      kind: FileKind.values.firstWhere((kind) => kind.mime == metadata['mime']),
+      size: metadata['size'] as int,
+      revision: row['revision'] as int,
+    );
+  }
+
+  SecureKey _documentKey(String doc) {
+    checkOpen();
+    final row = _documentRows[doc];
+    if (row == null)
+      throw const VaultException('This document is no longer available.');
+    return crypto.unwrap(
+      vaultKey,
+      row['wrappedKey'] as String,
+      CryptoContext(account, doc).aad('document-key'),
+    );
+  }
+
+  Future<VaultDocument> save(VaultDocument draft) async {
+    checkOpen();
+    if (draft.id.isEmpty) {
+      final content = jsonEncode(draft.content());
+      if (_create?.$1 != content) {
+        final id = crypto.id();
+        final context = CryptoContext(account, id);
+        final key = crypto.key();
+        try {
+          _create = (
+            content,
+            {
+              'id': id,
+              'wrappedKey': crypto.wrap(
+                vaultKey,
+                key,
+                context.aad('document-key'),
+              ),
+              'details': crypto.sealJson(
+                key,
+                draft.content(),
+                context.aad('document-details'),
+              ),
+            },
+          );
+        } finally {
+          key.dispose();
+        }
+      }
+      final created = await _write('POST', 'documents', _create!.$2);
+      _create = null;
+      checkOpen();
+      _documentRows[created['id'] as String] = created;
+      return _decodeDocument(created, []);
+    }
+    final key = _documentKey(draft.id);
+    final Json payload;
+    try {
+      final aad = CryptoContext(account, draft.id).aad('document-details');
+      payload = {
+        'expectedRevision': draft.revision,
+        'details': crypto.sealJson(key, draft.content(), aad),
+      };
+    } finally {
+      key.dispose();
+    }
+    final updated = await _write('PATCH', 'documents/${draft.id}', payload);
+    checkOpen();
+    _documentRows[draft.id] = updated;
+    final attachments =
+        _attachmentRows.entries
+            .where((item) => item.key.startsWith('${draft.id}/'))
+            .map((item) => item.value)
+            .toList()
+          ..sort((a, b) => (a['id'] as String).compareTo(b['id'] as String));
+    return _decodeDocument(updated, attachments);
+  }
+
+  Future<Json> _write(String method, String route, Json payload) async {
+    try {
+      return await api.json(method, route, payload);
+    } on VaultException catch (error) {
+      if (error.code != 'network' && error.code != 'service_unavailable')
+        rethrow;
+      checkOpen();
+      return api.json(method, route, payload);
+    }
+  }
+
+  Future<void> deleteDocument(VaultDocument doc) async {
+    await _write('DELETE', 'documents/${doc.id}', {
+      'expectedRevision': doc.revision,
+    });
+    _documentRows.remove(doc.id);
+    _attachmentRows.removeWhere((id, _) => id.startsWith('${doc.id}/'));
+  }
+
+  Future<Directory> _pendingDirectory() async {
+    final directory = await device.storage();
+    return Directory('${directory.path}/$account').create(recursive: true);
+  }
+
+  Future<Attachment> attach(
+    String doc,
+    SelectedAttachment selected,
+    String label,
+    TransferControl control,
+    void Function(TransferPhase) phase,
+  ) async {
+    checkOpen();
+    control.check();
+    var pending = _selections[selected];
+    if (pending == null) {
+      phase(TransferPhase.encrypting);
+      pending = await _stage(doc, selected, label, control);
+      checkOpen();
+      _selections[selected] = pending;
+    }
+
+    final transfer = pending;
+    control.onCancel(() => _cancel(transfer));
+    final row = await _send(transfer, control, phase);
+    _selections.remove(selected);
+    control.onCancel(null);
+    checkOpen();
+    final key = _documentKey(doc);
+    try {
+      final result = _decodeAttachment(doc, key, row);
+      _attachmentRows['$doc/${result.id}'] = row;
+      if (result.label != label) return await rename(doc, result, label);
+      return result;
+    } finally {
+      key.dispose();
+    }
+  }
+
+  Future<_Pending> _stage(
+    String doc,
+    SelectedAttachment selected,
+    String label,
+    TransferControl control,
+  ) async {
+    final directory = await _pendingDirectory();
+    checkOpen();
+    final id = crypto.id();
+    final context = CryptoContext(account, doc, id);
+    final documentKey = _documentKey(doc);
+    final fileKey = crypto.key();
+    final file = File('${directory.path}/$id.bin');
+    final manifest = File('${directory.path}/$id.json');
+    final transient = File('${manifest.path}.partial');
+    try {
+      final metadata = Attachment(
+        id: id,
+        label: label,
+        filename: safeFilename(selected.name, selected.kind),
+        kind: selected.kind,
+        size: selected.size,
+      );
+      final sealed = crypto.sealJson(
+        documentKey,
+        metadata.content(),
+        context.aad('attachment-metadata'),
+      );
+      final wrapped = crypto.wrap(
+        documentKey,
+        fileKey,
+        context.aad('attachment-key'),
+      );
+      final selection = selected.open().map((chunk) {
+        checkOpen();
+        control.check();
+        return chunk;
+      });
+      await crypto.encryptFile(
+        selection,
+        file,
+        fileKey,
+        context,
+        selected.size,
+        control,
+      );
+      checkOpen();
+      control.check();
+      final pending = _Pending(doc, file, manifest, {
+        'id': id,
+        'idempotency': crypto.id(),
+        'bytes': await file.length(),
+        'metadata': sealed,
+        'wrappedKey': wrapped,
+      });
+      await transient.writeAsString(
+        jsonEncode({'doc': doc, 'payload': pending.payload}),
+        flush: true,
+      );
+      await transient.rename(manifest.path);
+      return pending;
+    } catch (error) {
+      await _delete(file);
+      await _delete(transient);
+      if (error is VaultException) rethrow;
+      throw const VaultException(
+        'Could not encrypt this selection. Check available storage or choose the file again.',
+      );
+    } finally {
+      documentKey.dispose();
+      fileKey.dispose();
+    }
+  }
+
+  Future<void> _cancel(_Pending pending) async {
+    _selections.removeWhere((_, value) => value.id == pending.id);
+    await pending.cancel();
+    await _drain(pending);
+  }
+
+  Future<void> _drain(_Pending pending) async {
+    try {
+      await api.json('DELETE', pending.route);
+      await pending.clear();
+    } on VaultException catch (error) {
+      if (error.code == 'not_found') await pending.clear();
+    }
+  }
+
+  Future<Json> _send(
+    _Pending pending,
+    TransferControl control,
+    void Function(TransferPhase) phase,
+  ) {
+    final existing = _inFlight[pending.id];
+    if (existing != null) return existing;
+    final operation = _sendOnce(pending, control, phase).whenComplete(() {
+      _inFlight.remove(pending.id);
+      _aborts.remove(pending.id);
+    });
+    _aborts[pending.id] = control;
+    _inFlight[pending.id] = operation;
+    return operation;
+  }
+
+  Future<Json> _sendOnce(
+    _Pending pending,
+    TransferControl control,
+    void Function(TransferPhase) phase,
+  ) async {
+    try {
+      checkOpen();
+      control.check();
+      var committed = await api.json(
+        'POST',
+        'documents/${pending.doc}/attachments',
+        pending.payload,
+      );
+      checkOpen();
+      control.check();
+      if (committed['state'] != 'committed') {
+        phase(TransferPhase.uploading);
+        final route = pending.route;
+        final status = await api.json('GET', route);
+        if (status['uploaded'] != true && status['state'] != 'committed') {
+          await api.upload(
+            '$route/upload',
+            pending.file,
+            pending.payload['bytes'] as int,
+            control,
+          );
+        }
+        checkOpen();
+        control.check();
+        phase(TransferPhase.finishing);
+        committed = await api.json('POST', '$route/commit', {});
+      }
+      control.check();
+      await pending.clear();
+      return committed;
+    } on VaultException catch (error) {
+      if (control.cancelled)
+        throw const VaultException('Transfer cancelled.', code: 'cancelled');
+      if (error.code == 'reservation_expired' || error.code == 'not_found') {
+        _selections.removeWhere((_, value) => value.id == pending.id);
+        await pending.clear();
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> resume() async {
+    final directory = await _pendingDirectory();
+    final entries = await directory.list(followLinks: false).toList();
+    final manifests = entries
+        .whereType<File>()
+        .where((file) => file.path.endsWith('.json'))
+        .toList();
+    final knownIds = manifests
+        .map((file) => file.uri.pathSegments.last.split('.').first)
+        .toSet();
+    for (final file in entries.whereType<File>()) {
+      final basename = file.uri.pathSegments.last;
+      if (basename.endsWith('.partial') ||
+          (basename.endsWith('.bin') &&
+              !knownIds.contains(basename.split('.').first))) {
+        await _delete(file);
+      }
+    }
+    for (final manifest in manifests) {
+      checkOpen();
+      final data = jsonDecode(await manifest.readAsString()) as Json;
+      final payload = data['payload'] as Json;
+      final id = payload['id'] as String;
+      if (!RegExp(r'^[A-Za-z0-9_-]{22}$').hasMatch(id)) continue;
+      final file = File('${directory.path}/$id.bin');
+      final pending = _Pending(data['doc'] as String, file, manifest, payload);
+      if (await pending.cancelled.exists()) {
+        await _drain(pending);
+      } else if (await file.exists()) {
+        await _send(pending, TransferControl(), (_) {});
+      } else {
+        await _cancel(pending);
+      }
+    }
+  }
+
+  Future<Attachment> rename(
+    String doc,
+    Attachment attachment,
+    String label,
+  ) async {
+    final key = _documentKey(doc);
+    final updated = Attachment(
+      id: attachment.id,
+      label: label,
+      filename: attachment.filename,
+      kind: attachment.kind,
+      size: attachment.size,
+      revision: attachment.revision,
+    );
+    final Json payload;
+    try {
+      payload = {
+        'expectedRevision': attachment.revision,
+        'metadata': crypto.sealJson(
+          key,
+          updated.content(),
+          CryptoContext(account, doc, attachment.id).aad('attachment-metadata'),
+        ),
+      };
+    } finally {
+      key.dispose();
+    }
+    final record = await _write(
+      'PATCH',
+      'documents/$doc/attachments/${attachment.id}',
+      payload,
+    );
+    checkOpen();
+    _attachmentRows['$doc/${attachment.id}'] = record;
+    final documentKey = _documentKey(doc);
+    try {
+      return _decodeAttachment(doc, documentKey, record);
+    } finally {
+      documentKey.dispose();
+    }
+  }
+
+  Future<void> remove(String doc, String attachment) async {
+    await _write('DELETE', 'documents/$doc/attachments/$attachment', {});
+    _attachmentRows.remove('$doc/$attachment');
+  }
+
+  Future<File> preview(String doc, Attachment attachment) async {
+    final row = _attachmentRows['$doc/${attachment.id}'];
+    if (row == null)
+      throw const VaultException('Sync the vault before opening this file.');
+    final context = CryptoContext(account, doc, attachment.id);
+    final key = _documentKey(doc);
+    final SecureKey fileKey;
+    try {
+      fileKey = crypto.unwrap(
+        key,
+        row['wrappedKey'] as String,
+        context.aad('attachment-key'),
+      );
+    } finally {
+      key.dispose();
+    }
+    File? partial;
+    try {
+      final directory = await device.previews();
+      checkOpen();
+      final stem = '${directory.path}/${crypto.id()}';
+      partial = File('$stem.partial');
+      final response = await api.download(
+        'documents/$doc/attachments/${attachment.id}/download',
+      );
+      await crypto.decryptFile(
+        response.timeout(const Duration(seconds: 25)),
+        partial,
+        fileKey,
+        context,
+        attachment,
+        checkOpen,
+      );
+      checkOpen();
+      final verified = await partial.rename(
+        '$stem.${attachment.kind.extension}',
+      );
+      _previews[verified.path] = verified;
+      if (_closed) {
+        await discardPreview(verified);
+        checkOpen();
+      }
+      return verified;
+    } on VaultException {
+      rethrow;
+    } on Exception {
+      throw const VaultException(
+        'The file could not be authenticated or read. Sync and try again.',
+      );
+    } finally {
+      fileKey.dispose();
+      if (partial != null) await _delete(partial);
+    }
+  }
+
+  bool isPreview(File file) => !_closed && _previews.containsKey(file.path);
+
+  Future<void> discardPreview(File file) async {
+    _previews.remove(file.path);
+    await _delete(file);
+  }
+}
+
+class _Pending {
+  const _Pending(this.doc, this.file, this.manifest, this.payload);
+  final String doc;
+  final File file, manifest;
+  final Json payload;
+  String get id => payload['id'] as String;
+  String get route => 'documents/$doc/attachments/$id';
+  File get cancelled => File('${manifest.path}.cancelled');
+  Future<void> cancel() async {
+    await cancelled.writeAsString('', flush: true);
+    await _delete(file);
+  }
+
+  Future<void> clear() async {
+    await _delete(file);
+    await _delete(manifest);
+    await _delete(cancelled);
+  }
+}
+
+Future<void> _delete(File file) async {
+  try {
+    await file.delete();
+  } on PathNotFoundException {
+    // Deletion is idempotent.
+  }
+}

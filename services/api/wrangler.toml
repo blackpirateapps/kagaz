@@ -1,0 +1,51 @@
+name = "kagaz-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+preview_urls = false
+
+[vars]
+ACCOUNT_QUOTA_BYTES = "1073741824"
+DEPLOYMENT_QUOTA_BYTES = "10737418240"
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[[r2_buckets]]
+binding = "ATTACHMENTS"
+bucket_name = "kagaz-private-dev"
+
+[env.staging]
+name = "kagaz-api-staging"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+preview_urls = false
+
+[env.staging.vars]
+ACCOUNT_QUOTA_BYTES = "1073741824"
+DEPLOYMENT_QUOTA_BYTES = "10737418240"
+
+[[env.staging.r2_buckets]]
+binding = "ATTACHMENTS"
+bucket_name = "kagaz-private-staging"
+
+[env.staging.triggers]
+crons = ["*/5 * * * *"]
+
+[env.production]
+name = "kagaz-api-production"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+preview_urls = false
+
+[env.production.vars]
+ACCOUNT_QUOTA_BYTES = "1073741824"
+DEPLOYMENT_QUOTA_BYTES = "10737418240"
+
+[[env.production.r2_buckets]]
+binding = "ATTACHMENTS"
+bucket_name = "kagaz-private-production"
+
+[env.production.triggers]
+crons = ["*/5 * * * *"]

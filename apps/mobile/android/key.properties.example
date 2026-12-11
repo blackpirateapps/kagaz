@@ -1,0 +1,4 @@
+storeFile=/path/to/release-keystore.jks
+storePassword=REPLACE
+keyAlias=kagaz
+keyPassword=REPLACE

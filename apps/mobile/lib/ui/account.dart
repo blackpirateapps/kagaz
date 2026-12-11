@@ -1,0 +1,788 @@
+import 'package:cupertino_ui/cupertino_ui.dart';
+
+import '../vault/driver.dart';
+import '../vault/models.dart';
+import 'design.dart';
+
+class AccountGate extends StatefulWidget {
+  const AccountGate({super.key, required this.driver, required this.stage});
+  final VaultDriver driver;
+  final VaultStage stage;
+  @override
+  State<AccountGate> createState() => _AccountGateState();
+}
+
+class _AccountGateState extends State<AccountGate> {
+  final _invite = TextEditingController();
+  final _username = TextEditingController();
+  final _accountPassword = TextEditingController();
+  final _accountConfirmation = TextEditingController();
+  final _password = TextEditingController();
+  final _confirmation = TextEditingController();
+  bool _withInvite = false, _withUsername = false,
+      _busy = false,
+      _saved = false,
+      _restoreFailed = false;
+  String? _recovery, _error;
+
+  VaultDriver get driver => widget.driver;
+
+  @override
+  void dispose() {
+    _invite.dispose();
+    _username.dispose();
+    _accountPassword.dispose();
+    _accountConfirmation.dispose();
+    _password.dispose();
+    _confirmation.dispose();
+    super.dispose();
+  }
+
+  Future<void> run(Future<void> Function() operation) async {
+    if (_busy) return;
+    setState(() {
+      _error = null;
+      _busy = true;
+    });
+    try {
+      await operation();
+    } on VaultException catch (error) {
+      if (mounted)
+        setState(() {
+          _error = error.message;
+          _restoreFailed = true;
+        });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _chooseSignIn({bool invite = false, bool username = false}) {
+    setState(() {
+      _withInvite = invite;
+      _withUsername = username;
+      _error = null;
+      if (!invite) _invite.clear();
+      _username.clear();
+      _accountPassword.clear();
+      _accountConfirmation.clear();
+    });
+  }
+
+  Future<void> _submitSignIn() => run(() async {
+    final invite = _withInvite ? _invite.text.trim() : null;
+    if (invite != null && invite.isEmpty) {
+      throw const VaultException('Enter your invitation code.');
+    }
+    if (_withUsername) {
+      final name = _username.text.trim();
+      final password = _accountPassword.text;
+      if (name.isEmpty || password.isEmpty) {
+        throw const VaultException('Enter your username and account password.');
+      }
+      if (_withInvite && password != _accountConfirmation.text) {
+        throw const VaultException('The two account passwords do not match.');
+      }
+      if (_withInvite && password.runes.length < 15) {
+        throw const VaultException('Use at least 15 characters for your account password.');
+      }
+      await driver.signInWithPassword(name, password, invite: invite);
+    } else {
+      await driver.signIn(invite: invite);
+    }
+    if (mounted) {
+      _invite.clear();
+      _username.clear();
+      _accountPassword.clear();
+      _accountConfirmation.clear();
+    }
+  });
+
+  List<Widget> _signInControls(BuildContext context, Palette p) {
+    if (!_withInvite && !_withUsername) {
+      return [
+        CupertinoButton.filled(
+          onPressed: _busy ? null : _submitSignIn,
+          child: const Text('Sign in with passkey'),
+        ),
+        CupertinoButton(
+          onPressed: _busy ? null : () => _chooseSignIn(username: true),
+          child: const Text('Sign in with username'),
+        ),
+        CupertinoButton(
+          onPressed: _busy ? null : () => _chooseSignIn(invite: true, username: true),
+          child: const Text('Create account with invite'),
+        ),
+      ];
+    }
+    return [
+      if (_withInvite) ...[
+        secretField(context, _invite, 'Invitation code', obscure: false),
+        const SizedBox(height: 10),
+      ],
+      if (_withUsername) ...[
+        secretField(context, _username, 'Username', obscure: false),
+        const SizedBox(height: 10),
+        secretField(context, _accountPassword, 'Account password'),
+        if (_withInvite) ...[
+          const SizedBox(height: 10),
+          secretField(context, _accountConfirmation, 'Confirm account password'),
+          const SizedBox(height: 8),
+          Text(
+            'Use at least 15 characters. You’ll choose a separate passphrase for your vault after signup.',
+            style: TextStyle(color: p.secondary, fontSize: 14),
+          ),
+        ],
+        const SizedBox(height: 12),
+        CupertinoButton.filled(
+          onPressed: _busy ? null : _submitSignIn,
+          child: Text(_withInvite ? 'Create Account' : 'Sign In'),
+        ),
+        if (_withInvite)
+          CupertinoButton(
+            onPressed: _busy ? null : () => _chooseSignIn(invite: true),
+            child: const Text('Register with passkey'),
+          ),
+      ] else ...[
+        CupertinoButton.filled(
+          onPressed: _busy ? null : _submitSignIn,
+          child: const Text('Register Passkey'),
+        ),
+        CupertinoButton(
+          onPressed: _busy ? null : () => _chooseSignIn(invite: true, username: true),
+          child: const Text('Register with username'),
+        ),
+      ],
+      CupertinoButton(
+        onPressed: _busy ? null : _chooseSignIn,
+        child: const Text('Back'),
+      ),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context);
+    final stage = widget.stage;
+    final locked = stage == VaultStage.locked;
+    final setup = stage == VaultStage.setup;
+    final starting = stage == VaultStage.starting;
+    final title = switch (stage) {
+      VaultStage.starting || VaultStage.signedOut => 'Kagaz',
+      VaultStage.setup =>
+        _recovery == null ? 'Create Vault' : 'Save Your Recovery Key',
+      _ => 'Unlock Vault',
+    };
+    return CupertinoPageScaffold(
+      backgroundColor: p.canvas,
+      child: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, limits) => ListView(
+            padding: EdgeInsets.fromLTRB(
+              24,
+              limits.maxHeight < 540 ? 26 : 62,
+              24,
+              30,
+            ),
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            children: [
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: IconTile(
+                  CupertinoIcons.lock_shield,
+                  TileTone.blue,
+                  size: 72,
+                ),
+              ),
+              const SizedBox(height: 17),
+              Semantics(
+                header: true,
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 36,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -1.2,
+                    color: p.label,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 9),
+              Text(switch (stage) {
+                VaultStage.starting => 'Opening Kagaz…',
+                VaultStage.signedOut => 'A private vault for your documents.',
+                VaultStage.setup =>
+                  _recovery == null
+                      ? 'Choose a unique vault passphrase with at least 16 characters. Keep it separate from your account password.'
+                      : 'Write this key down and store it somewhere safe. You need both account access and this key to recover a forgotten passphrase.',
+                _ => 'Enter your vault passphrase to decrypt your documents on this device.',
+              }, style: TextStyle(color: p.secondary, fontSize: 16)),
+              const SizedBox(height: 25),
+              if (_error case final message?) ErrorText(message),
+              if (starting)
+                if (driver.syncError case final message?) ...[
+                  ErrorText(message),
+                  CupertinoButton.filled(
+                    onPressed: _busy ? null : () => run(driver.start),
+                    child: const Text('Retry'),
+                  ),
+                ] else ...[
+                  const CupertinoActivityIndicator(),
+                  if (_restoreFailed)
+                    CupertinoButton(
+                      onPressed: () => run(driver.start),
+                      child: const Text('Retry'),
+                    ),
+                ],
+              if (stage == VaultStage.signedOut) ..._signInControls(context, p),
+              if (locked || (setup && _recovery == null)) ...[
+                secretField(context, _password, 'Vault passphrase'),
+                if (setup) ...[
+                  const SizedBox(height: 9),
+                  secretField(context, _confirmation, 'Confirm passphrase'),
+                ],
+                const SizedBox(height: 13),
+                CupertinoButton.filled(
+                  onPressed: _busy
+                      ? null
+                      : () => run(() async {
+                          if (locked) {
+                            await driver.unlock(_password.text);
+                          } else {
+                            validatePassword(
+                              _password.text,
+                              _confirmation.text,
+                            );
+                            final key = await driver.prepareSetup(
+                              _password.text,
+                            );
+                            if (mounted) setState(() => _recovery = key);
+                          }
+                          if (mounted) {
+                            _password.clear();
+                            _confirmation.clear();
+                          }
+                        }),
+                  child: Text(locked ? 'Unlock' : 'Continue'),
+                ),
+              ],
+              if (locked) ...[
+                if (driver.biometricEnabled)
+                  CupertinoButton(
+                    onPressed: _busy ? null : () => run(driver.unlockBiometric),
+                    child: const Text('Unlock with biometrics'),
+                  ),
+                CupertinoButton(
+                  onPressed: _busy
+                      ? null
+                      : () => Navigator.of(context).push(
+                          CupertinoPageRoute<void>(
+                            builder: (_) =>
+                                ChangePassword(driver, recovery: true),
+                          ),
+                        ),
+                  child: const Text('Use recovery key'),
+                ),
+              ],
+              if (setup && _recovery != null) ...[
+                Group(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Text(
+                        _recovery!,
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 17,
+                          height: 1.5,
+                        ),
+                      ),
+                    ),
+                    VaultRow(
+                      title: 'I saved my recovery key',
+                      trailing: CupertinoSwitch(
+                        value: _saved,
+                        onChanged: _busy
+                            ? null
+                            : (value) => setState(() => _saved = value),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                CupertinoButton.filled(
+                  onPressed: !_saved || _busy
+                      ? null
+                      : () => run(driver.finishSetup),
+                  child: const Text('Open Vault'),
+                ),
+              ],
+              if (locked || setup)
+                CupertinoButton(
+                  onPressed: _busy ? null : () => run(driver.signOut),
+                  child: const Text('Sign Out'),
+                ),
+              if (_busy)
+                const Padding(
+                  padding: EdgeInsets.all(10),
+                  child: CupertinoActivityIndicator(),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Widget secretField(
+  BuildContext context,
+  TextEditingController controller,
+  String label, {
+  bool obscure = true,
+}) {
+  final p = Palette(context);
+  return Semantics(
+    label: label,
+    child: CupertinoTextField(
+      controller: controller,
+      placeholder: label,
+      obscureText: obscure,
+      enableSuggestions: false,
+      autocorrect: false,
+      enableIMEPersonalizedLearning: false,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: p.separator),
+      ),
+    ),
+  );
+}
+
+void validatePassword(String password, String confirmation) {
+  if (password.runes.length < 16)
+    throw const VaultException(
+      'Choose at least 16 characters for your passphrase.',
+    );
+  if (password != confirmation)
+    throw const VaultException('The two passphrases do not match.');
+}
+
+class Settings extends StatefulWidget {
+  const Settings({super.key, required this.driver});
+  final VaultDriver driver;
+  @override
+  State<Settings> createState() => _SettingsState();
+}
+
+class _SettingsState extends State<Settings> {
+  String? _error;
+  bool _busy = false;
+  VaultDriver get driver => widget.driver;
+
+  Future<void> run(Future<void> Function() action) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await action();
+    } on VaultException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: driver,
+    builder: (context, _) {
+      final p = Palette(context);
+      return ColoredBox(
+        color: p.canvas,
+        child: SafeArea(
+          bottom: false,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 30),
+            children: [
+              Semantics(
+                header: true,
+                child: Text(
+                  'Settings',
+                  style: TextStyle(
+                    fontSize: 40,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -1.6,
+                    color: p.label,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 23),
+              if (_error case final message?) ErrorText(message),
+              if (_busy) const CupertinoActivityIndicator(),
+              const SectionTitle('Appearance'),
+              const SizedBox(height: 7),
+              Group(
+                children: [
+                  for (final mode in Appearance.values)
+                    VaultRow(
+                      title: switch (mode) {
+                        Appearance.system => 'System',
+                        Appearance.light => 'Light',
+                        Appearance.dark => 'Dark',
+                      },
+                      onTap: () => run(() => driver.setAppearance(mode)),
+                      trailing: Semantics(
+                        selected: mode == driver.appearance,
+                        child: mode == driver.appearance
+                            ? Icon(
+                                CupertinoIcons.check_mark,
+                                color: p.blue,
+                                size: 18,
+                              )
+                            : const SizedBox(width: 18),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 21),
+              const SectionTitle('Vault & Account'),
+              const SizedBox(height: 7),
+              Group(
+                children: [
+                  VaultRow(
+                    title: 'Change Vault Password',
+                    onTap: () => Navigator.of(context).push(
+                      CupertinoPageRoute<void>(
+                        builder: (_) => ChangePassword(driver),
+                      ),
+                    ),
+                  ),
+                  VaultRow(
+                    title: 'Recovery Guidance',
+                    onTap: () => showCupertinoDialog<void>(
+                      context: context,
+                      builder: (context) => CupertinoAlertDialog(
+                        title: const Text('Recovery and backup passkeys'),
+                        content: const Text(
+                          'Use an account password or passkey to sign in. A recovery key helps unlock your vault after sign-in when you forget your passphrase. Keep the recovery key somewhere safe and add a backup passkey for account access. If you lose the passphrase, recovery key, and all unlocked devices, your vault cannot be recovered.',
+                        ),
+                        actions: [
+                          CupertinoDialogAction(
+                            onPressed: () => Navigator.pop(context),
+                            child: const Text('Done'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  VaultRow(
+                    title: 'Manage Passkeys',
+                    onTap: () => Navigator.of(context).push(
+                      CupertinoPageRoute<void>(
+                        builder: (_) => PasskeysPage(driver),
+                      ),
+                    ),
+                  ),
+                  VaultRow(
+                    title: 'Biometric Unlock',
+                    subtitle: driver.biometricsAvailable
+                        ? null
+                        : 'Unavailable on this device',
+                    trailing: CupertinoSwitch(
+                      value: driver.biometricEnabled,
+                      onChanged: _busy || !driver.biometricsAvailable
+                          ? null
+                          : (value) => run(() => driver.setBiometric(value)),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 17),
+              Group(
+                children: [
+                  CupertinoButton(
+                    onPressed: _busy ? null : () => run(driver.signOut),
+                    child: Text('Sign Out', style: TextStyle(color: p.danger)),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
+Future<String?> _promptAccountPassword(BuildContext context) => showCupertinoDialog<String>(
+  context: context,
+  builder: (_) => const _AccountPasswordDialog(),
+);
+
+class _AccountPasswordDialog extends StatefulWidget {
+  const _AccountPasswordDialog();
+
+  @override
+  State<_AccountPasswordDialog> createState() => _AccountPasswordDialogState();
+}
+
+class _AccountPasswordDialogState extends State<_AccountPasswordDialog> {
+  final _password = TextEditingController();
+
+  @override
+  void dispose() {
+    _password.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => CupertinoAlertDialog(
+    title: const Text('Verify Your Account'),
+    content: Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: secretField(context, _password, 'Account password'),
+    ),
+    actions: [
+      CupertinoDialogAction(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+      CupertinoDialogAction(
+        onPressed: () {
+          if (_password.text.isNotEmpty) Navigator.pop(context, _password.text);
+        },
+        child: const Text('Verify'),
+      ),
+    ],
+  );
+}
+
+class ChangePassword extends StatefulWidget {
+  const ChangePassword(this.driver, {super.key, this.recovery = false});
+  final VaultDriver driver;
+  final bool recovery;
+  @override
+  State<ChangePassword> createState() => _ChangePasswordState();
+}
+
+class _ChangePasswordState extends State<ChangePassword> {
+  final _current = TextEditingController(),
+      _next = TextEditingController(),
+      _confirm = TextEditingController();
+  bool _busy = false, _unlockedDevice = false;
+  String? _error;
+  @override
+  void dispose() {
+    _current.dispose();
+    _next.dispose();
+    _confirm.dispose();
+    super.dispose();
+  }
+
+  Future<void> submit() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      validatePassword(_next.text, _confirm.text);
+      await widget.driver.replacePassword(
+        _next.text,
+        oldPassword: widget.recovery || _unlockedDevice ? null : _current.text,
+        recovery: widget.recovery ? _current.text : null,
+        requestAccountPassword: () => _promptAccountPassword(context),
+      );
+      if (!mounted) return;
+      // A recovery route is removed when the session switches from locked to open.
+      await showCupertinoDialog<void>(
+        context: context,
+        builder: (context) => CupertinoAlertDialog(
+          title: const Text('Vault password updated'),
+          content: const Text(
+            'Use the new passphrase the next time you unlock your vault.',
+          ),
+          actions: [
+            CupertinoDialogAction(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Done'),
+            ),
+          ],
+        ),
+      );
+      if (mounted) Navigator.pop(context);
+    } on VaultException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context);
+    return CupertinoPageScaffold(
+      backgroundColor: p.canvas,
+      navigationBar: CupertinoNavigationBar(
+        middle: Text(
+          widget.recovery ? 'Recover Vault' : 'Change Vault Password',
+        ),
+      ),
+      child: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          children: [
+            Text(
+              widget.recovery
+                  ? 'Enter your saved recovery key, then verify your account.'
+                  : 'Changing the passphrase protects the latest password envelope. Previously unlocked devices and copies of an old envelope may still have access.',
+              style: TextStyle(color: p.secondary, fontSize: 15),
+            ),
+            const SizedBox(height: 16),
+            if (!_unlockedDevice)
+              secretField(
+                context,
+                _current,
+                widget.recovery ? 'Recovery key' : 'Current vault passphrase',
+                obscure: !widget.recovery,
+              ),
+            if (!widget.recovery)
+              CupertinoButton(
+                onPressed: _busy
+                    ? null
+                    : () => setState(() {
+                        _unlockedDevice = !_unlockedDevice;
+                        _current.clear();
+                      }),
+                child: Text(
+                  _unlockedDevice
+                      ? 'Use current passphrase'
+                      : 'Forgot passphrase? Use this unlocked device',
+                ),
+              ),
+            const SizedBox(height: 10),
+            secretField(context, _next, 'New vault passphrase'),
+            const SizedBox(height: 9),
+            secretField(context, _confirm, 'Confirm new passphrase'),
+            const SizedBox(height: 13),
+            if (_error case final message?) ErrorText(message),
+            CupertinoButton.filled(
+              onPressed: _busy ? null : submit,
+              child: const Text('Verify Account and Save'),
+            ),
+            if (_busy)
+              const Padding(
+                padding: EdgeInsets.all(12),
+                child: CupertinoActivityIndicator(),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class PasskeysPage extends StatefulWidget {
+  const PasskeysPage(this.driver, {super.key});
+  final VaultDriver driver;
+  @override
+  State<PasskeysPage> createState() => _PasskeysPageState();
+}
+
+class _PasskeysPageState extends State<PasskeysPage> {
+  List<PasskeyInfo> _keys = [];
+  bool _busy = false;
+  String? _error;
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load([Future<void> Function()? operation]) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      if (operation != null) await operation();
+      final keys = await widget.driver.passkeys();
+      if (mounted) setState(() => _keys = keys);
+    } on VaultException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context);
+    return CupertinoPageScaffold(
+      backgroundColor: p.canvas,
+      navigationBar: const CupertinoNavigationBar(
+        middle: Text('Manage Passkeys'),
+      ),
+      child: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Text(
+              'A passkey offers another way to sign in and verifies sensitive account changes. You need your vault passphrase or recovery key to decrypt your documents.',
+              style: TextStyle(color: p.secondary, fontSize: 15),
+            ),
+            const SizedBox(height: 16),
+            if (_error case final error?) ErrorText(error),
+            if (_busy) const CupertinoActivityIndicator(),
+            Group(
+              children: [
+                for (var i = 0; i < _keys.length; i++)
+                  VaultRow(
+                    title: 'Passkey ${i + 1}',
+                    subtitle:
+                        'Added ${_keys[i].createdAt.toLocal().toIso8601String().split('T').first}',
+                    trailing: _keys.length < 2
+                        ? null
+                        : CupertinoButton(
+                            onPressed: _busy
+                                ? null
+                                : () async {
+                                    final key = _keys[i];
+                                    if (await confirm(
+                                          context,
+                                          'Remove this passkey?',
+                                          'You can no longer use this credential to sign in.',
+                                          'Remove',
+                                        ) &&
+                                        mounted) {
+                                      await load(
+                                        () =>
+                                            widget.driver.removePasskey(key.id),
+                                      );
+                                    }
+                                  },
+                            child: Text(
+                              'Remove',
+                              style: TextStyle(color: p.danger),
+                            ),
+                          ),
+                  ),
+                CupertinoButton(
+                  onPressed: _busy
+                      ? null
+                      : () => load(() => widget.driver.addPasskey(
+                        requestAccountPassword: () => _promptAccountPassword(context),
+                      )),
+                  child: Text(_keys.isEmpty ? 'Add Passkey' : 'Add Backup Passkey'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
