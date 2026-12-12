@@ -533,6 +533,12 @@ class _AutoImportScreenState extends State<AutoImportScreen> {
                       ),
                       onTap: _busy ? null : _devices,
                     ),
+                    VaultRow(
+                      title: 'Import diagnostics',
+                      subtitle: 'Queue, recent errors, and screenshot controls',
+                      leading: Icon(CupertinoIcons.info_circle, color: p.blue),
+                      onTap: _busy ? null : () => _run('diagnostics', {'dark': p.dark}),
+                    ),
                   ],
                 ),
               ],

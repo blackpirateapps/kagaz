@@ -123,4 +123,9 @@ internal object ImportCipher {
     }
 }
 
-internal class ImportFailure(val code: String, val retryable: Boolean = false) : Exception(code)
+internal class ImportFailure(
+    val code: String,
+    val retryable: Boolean = false,
+    val diagnostic: String = code,
+    val httpStatus: Int? = null,
+) : Exception(code)

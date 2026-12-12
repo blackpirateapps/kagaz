@@ -1150,6 +1150,24 @@ void main() {
     expect(find.text('Sync Now'), findsOneWidget);
   });
 
+  testWidgets('Auto Import opens Android diagnostics from its settings', (tester) async {
+    final vault = _ImportVault();
+    await _show(tester, vault);
+    await _tapText(tester, 'Settings');
+    await _tapText(tester, 'Auto Import');
+    await tester.scrollUntilVisible(
+      find.text('Import diagnostics'),
+      110,
+      scrollable: find.descendant(
+        of: find.byKey(const Key('auto-import-scroll')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _tapText(tester, 'Import diagnostics');
+    expect(vault.requests, ['diagnostics']);
+  });
+
   for (final (width, height) in [(390, 844), (360, 800), (320, 600)]) {
     for (final theme in [Appearance.light, Appearance.dark]) {
       testWidgets(

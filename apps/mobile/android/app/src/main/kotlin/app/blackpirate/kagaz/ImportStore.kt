@@ -252,6 +252,24 @@ internal class ImportStore(context: Context) : SQLiteOpenHelper(context, "auto-i
         )
     }
 
+    fun checkpoint(phase: ImportPhase) = set("diagnostic_phase", phase.name)
+
+    fun recordImportEvent(phase: ImportPhase, code: String, httpStatus: Int? = null) = transaction {
+        set("diagnostic_events", ImportDiagnostics.append(get("diagnostic_events"), phase, code,
+            httpStatus, System.currentTimeMillis()))
+    }
+
+    fun queueCounts(): Map<String, Int> = db.rawQuery("SELECT state, COUNT(*) FROM queue GROUP BY state", null).use { rows ->
+        buildMap { while (rows.moveToNext()) put(rows.getString(0), rows.getInt(1)) }
+    }
+
+    fun readyUploadCount(now: Long): Int = db.rawQuery("""SELECT COUNT(*) $activeQueue
+        AND q.seen<=? AND q.retry_at<=?""",
+        arrayOf(recursionFlag(), (now - STABILITY_MILLIS).toString(), now.toString())).use { row ->
+        row.moveToFirst()
+        row.getInt(0)
+    }
+
     fun reset() {
         transaction {
             db.execSQL("DELETE FROM queue")

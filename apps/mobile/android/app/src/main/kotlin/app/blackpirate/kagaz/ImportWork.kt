@@ -102,6 +102,28 @@ internal object ImportWork {
     fun manualPending(context: Context): Boolean =
         WorkManager.getInstance(context).getWorkInfosByTag(manualTag).get().any { !it.state.isFinished }
 
+    fun diagnosticJobs(context: Context): List<Pair<String, String>> {
+        val manager = WorkManager.getInstance(context)
+        return listOf(
+            manualScan to "Manual scan",
+            manualUpload to "Manual upload",
+            periodic to "Periodic scan",
+            opportunisticScan to "Automatic scan",
+            uploads to "Automatic upload",
+        ).map { (name, label) ->
+            val jobs = manager.getWorkInfosForUniqueWork(name).get(2, TimeUnit.SECONDS)
+            val active = jobs.filterNot { it.state.isFinished }
+            val running = active.firstOrNull { it.state == androidx.work.WorkInfo.State.RUNNING }
+            val job = running ?: active.firstOrNull()
+            val display = when {
+                job != null -> "${job.state.name.lowercase()} (runs ${job.runAttemptCount})"
+                jobs.isEmpty() -> "no requests"
+                else -> "no active request · ${jobs.count { it.state == androidx.work.WorkInfo.State.FAILED }} failed"
+            }
+            label to display
+        }
+    }
+
     fun refreshManualNetwork(context: Context, wifi: Boolean, readyAt: Long, account: String) {
         val manager = WorkManager.getInstance(context)
         if (manager.getWorkInfosForUniqueWork(manualUpload).get().any { !it.state.isFinished }) {
@@ -129,6 +151,7 @@ class ImportScanWorker(context: Context, parameters: WorkerParameters) : Worker(
         val epoch = ImportWork.epoch.get()
         val requested = inputData.getString(ImportWork.requestedAccount)
         val check = { if (isStopped || epoch != ImportWork.epoch.get()) throw ImportFailure("paused") }
+        var phase = ImportPhase.SCAN
         try {
             ImportStore(applicationContext).use { store ->
                 val prefs = store.preferences()
@@ -137,6 +160,8 @@ class ImportScanWorker(context: Context, parameters: WorkerParameters) : Worker(
                 val started = System.currentTimeMillis()
                 var success = true
                 store.set("activity", "scanning")
+                store.checkpoint(phase)
+                store.recordImportEvent(phase, "started")
                 try {
                     for (folder in store.folderList().filterNot { it.paused }) {
                         check()
@@ -166,19 +191,31 @@ class ImportScanWorker(context: Context, parameters: WorkerParameters) : Worker(
                     store.set("activity", "idle")
                 }
                 check()
+                store.recordImportEvent(phase, if (success) "complete" else "permission")
+                phase = ImportPhase.SCHEDULE
+                store.checkpoint(phase)
                 store.nextUploadAt()?.let { readyAt ->
                     if (store.credentialReady()) {
                         ImportWork.upload(applicationContext, prefs.optBoolean("wifi", true), readyAt, account = requested)
                     } else {
                         store.set("authRequired", "true")
+                        store.recordImportEvent(phase, "auth")
                     }
                 }
                 Result.success()
             }
         } catch (failure: ImportFailure) {
             if (requested != null && failure.code == "paused") Result.retry() else Result.success()
-        } catch (_: Exception) {
-            runCatching { ImportStore(applicationContext).use { it.set("activity", "scan_failed"); it.set("scanSucceeded", "false") } }
+        } catch (error: Exception) {
+            runCatching {
+                ImportStore(applicationContext).use {
+                    it.recordImportEvent(phase, ImportDiagnostics.exception(error))
+                    if (phase == ImportPhase.SCAN) {
+                        it.set("activity", "scan_failed")
+                        it.set("scanSucceeded", "false")
+                    }
+                }
+            }
             Result.retry()
         }
     }
@@ -188,11 +225,18 @@ class ImportUploadWorker(context: Context, parameters: WorkerParameters) : Worke
     override fun doWork(): Result = ImportWork.mutex.withLock {
         val epoch = ImportWork.epoch.get()
         val requested = inputData.getString(ImportWork.requestedAccount)
+        var phase = ImportPhase.START
         try {
             ImportStore(applicationContext).use { store ->
                 val prefs = store.preferences()
                 val owner = store.get("account") ?: return Result.success()
                 if (!ImportWork.allowed(prefs.optBoolean("enabled"), owner, requested)) return Result.success()
+                val checkpoint: (ImportPhase) -> Unit = { step ->
+                    phase = step
+                    store.checkpoint(step)
+                }
+                checkpoint(ImportPhase.START)
+                store.recordImportEvent(phase, "started")
                 val check = {
                     if (isStopped || epoch != ImportWork.epoch.get()) throw ImportFailure("paused")
                     if (!ImportWork.connected(applicationContext, prefs.optBoolean("wifi", true))) {
@@ -203,6 +247,7 @@ class ImportUploadWorker(context: Context, parameters: WorkerParameters) : Worke
                 val credential = store.credential()
                 if (credential == null || !store.credentialReady(credential)) {
                     store.set("authRequired", "true")
+                    store.recordImportEvent(phase, "auth")
                     return Result.success()
                 }
                 val api = ImportHttp(credential.getString("origin"), credential.getString("token"), check)
@@ -214,8 +259,11 @@ class ImportUploadWorker(context: Context, parameters: WorkerParameters) : Worke
                     for (task in store.eligible(System.currentTimeMillis(), 8)) {
                         check()
                         try {
-                            if (process(store, provider, task, owner, credential, api, check)) imported++
+                            if (process(store, provider, task, owner, credential, api, check, checkpoint)) imported++
                         } catch (failure: ImportFailure) {
+                            if (failure.code != "paused" && failure.code != "network") {
+                                store.recordImportEvent(phase, failure.diagnostic, failure.httpStatus)
+                            }
                             when (failure.code) {
                                 "auth" -> {
                                     store.set("authRequired", "true")
@@ -228,10 +276,13 @@ class ImportUploadWorker(context: Context, parameters: WorkerParameters) : Worke
                                 else -> handleFailure(store, task, failure)
                             }
                         } catch (_: SecurityException) {
+                            store.recordImportEvent(phase, "permission")
                             store.deny(task.folder, true)
                         } catch (_: FileNotFoundException) {
+                            store.recordImportEvent(phase, "missing")
                             store.finish(task, "missing")
-                        } catch (_: IOException) {
+                        } catch (error: IOException) {
+                            store.recordImportEvent(phase, ImportDiagnostics.exception(error))
                             handleFailure(store, task, ImportFailure("unavailable", true))
                         }
                     }
@@ -240,6 +291,8 @@ class ImportUploadWorker(context: Context, parameters: WorkerParameters) : Worke
                     if (imported > 0 && prefs.optBoolean("notifications")) notify(imported)
                 }
                 if (store.get("authRequired") != "true") {
+                    checkpoint(ImportPhase.FINISH)
+                    store.recordImportEvent(phase, "complete")
                     store.nextUploadAt()?.let { readyAt ->
                         ImportWork.upload(applicationContext, prefs.optBoolean("wifi", true), readyAt,
                             ExistingWorkPolicy.APPEND_OR_REPLACE, requested)
@@ -248,21 +301,32 @@ class ImportUploadWorker(context: Context, parameters: WorkerParameters) : Worke
                 Result.success()
             }
         } catch (failure: ImportFailure) {
+            if (failure.code != "paused") recordFailure(phase, failure.diagnostic, failure.httpStatus)
             if (failure.retryable || (requested != null && failure.code == "paused")) {
                 Result.retry()
             } else {
                 Result.success()
             }
-        } catch (_: LinkageError) {
-            runCatching { ImportStore(applicationContext).use { it.set("activity", "upload_unavailable") } }
+        } catch (error: LinkageError) {
+            recordFailure(phase, ImportDiagnostics.exception(error), unavailable = true)
             Result.failure()
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            recordFailure(phase, ImportDiagnostics.exception(error))
             Result.retry()
         }
     }
 
+    private fun recordFailure(phase: ImportPhase, code: String, httpStatus: Int? = null, unavailable: Boolean = false) {
+        runCatching {
+            ImportStore(applicationContext).use {
+                it.recordImportEvent(phase, code, httpStatus)
+                if (unavailable) it.set("activity", "upload_unavailable")
+            }
+        }
+    }
+
     private fun process(store: ImportStore, provider: ImportFolders, task: ImportTask, owner: String,
-        credential: JSONObject, api: ImportHttp, check: () -> Unit): Boolean {
+        credential: JSONObject, api: ImportHttp, check: () -> Unit, checkpoint: (ImportPhase) -> Unit): Boolean {
         val stage = store.staged(task.id)
         val keyId = credential.getString("keyId")
         var payload = task.payload
@@ -270,12 +334,14 @@ class ImportUploadWorker(context: Context, parameters: WorkerParameters) : Worke
         // Check the server first. Finalization may have succeeded before a crash,
         // even after the file has been organized or deleted on another device.
         if (payload != null) {
+            checkpoint(ImportPhase.STATUS)
             val status = api.status(task.id)
             if (status?.optString("state") == "committed") {
                 store.finish(task, "uploaded", digest)
                 return true
             }
             if (payload.optString("keyId") == keyId && status?.optBoolean("uploaded") == true) {
+                checkpoint(ImportPhase.FINALIZE)
                 api.commit(task.id)
                 store.finish(task, "uploaded", digest)
                 return true
@@ -283,6 +349,7 @@ class ImportUploadWorker(context: Context, parameters: WorkerParameters) : Worke
         }
         if (payload == null || payload.optString("keyId") != keyId || !stage.isFile ||
             stage.length() != payload.getLong("bytes")) {
+            checkpoint(ImportPhase.SOURCE)
             val before = provider.stat(task.uri) ?: throw ImportFailure("missing")
             if (before.size != task.size || before.modified != task.modified) throw ImportFailure("source_changed")
             if (before.size < 0) throw ImportFailure("unknown_size")
@@ -294,6 +361,7 @@ class ImportUploadWorker(context: Context, parameters: WorkerParameters) : Worke
             val result = try {
                 val input = resolver.openInputStream(task.uri) ?: throw ImportFailure("unavailable", true)
                 input.use {
+                    checkpoint(ImportPhase.ENCRYPT)
                     ImportCipher.encrypt(it, stage, owner, task.id, keyId, decoded(credential.getString("publicKey")),
                         before.size, metadata, check) { bytes, length ->
                         val type = detectedType(bytes, length) ?: throw ImportFailure("filtered")
@@ -312,6 +380,7 @@ class ImportUploadWorker(context: Context, parameters: WorkerParameters) : Worke
                 stage.delete()
                 throw error
             }
+            checkpoint(ImportPhase.SOURCE)
             val after = provider.stat(task.uri)
             if (after?.size != before.size || after.modified != before.modified) {
                 stage.delete()
@@ -325,9 +394,15 @@ class ImportUploadWorker(context: Context, parameters: WorkerParameters) : Worke
             payload = result.payload
             store.saveStage(task, digest, payload)
         }
+        checkpoint(ImportPhase.RESERVE)
         if (api.reserve(payload).optString("state") != "committed") {
+            checkpoint(ImportPhase.STATUS)
             val existing = api.status(task.id)
-            if (existing?.optBoolean("uploaded") != true) api.upload(task.id, stage)
+            if (existing?.optBoolean("uploaded") != true) {
+                checkpoint(ImportPhase.SEND)
+                api.upload(task.id, stage)
+            }
+            checkpoint(ImportPhase.FINALIZE)
             api.commit(task.id)
         }
         store.finish(task, "uploaded", digest)
@@ -426,18 +501,20 @@ private class ImportHttp(origin: String, private val token: String, private val 
             if (code in 200..299) return JSONObject(text ?: "{}")
             val reason = runCatching { JSONObject(text ?: "{}").optJSONObject("error")?.optString("code") }.getOrNull()
             throw when {
-                code == 401 -> ImportFailure("auth")
-                code == 404 -> ImportFailure("not_found")
-                code == 410 -> ImportFailure("reservation_expired", true)
-                code == 429 || code >= 500 -> ImportFailure("server", true)
-                reason == "quota_exceeded" -> ImportFailure("quota")
-                reason == "reservation_conflict" -> ImportFailure("reservation", true)
-                reason == "object_missing" -> ImportFailure("unavailable", true)
-                else -> ImportFailure("upload")
+                code == 401 -> ImportFailure("auth", httpStatus = code)
+                code == 404 -> ImportFailure("not_found", httpStatus = code)
+                code == 410 -> ImportFailure("reservation_expired", true, httpStatus = code)
+                code == 429 || code >= 500 -> ImportFailure("server", true, httpStatus = code)
+                reason == "quota_exceeded" -> ImportFailure("quota", httpStatus = code)
+                reason == "reservation_conflict" -> ImportFailure("reservation", true, httpStatus = code)
+                reason == "object_missing" -> ImportFailure("unavailable", true, diagnostic = "object_missing", httpStatus = code)
+                reason == "invalid_length" || reason == "object_size_mismatch" ->
+                    ImportFailure("upload", diagnostic = reason, httpStatus = code)
+                else -> ImportFailure("upload", httpStatus = code)
             }
-        } catch (_: IOException) {
+        } catch (error: IOException) {
             check()
-            throw ImportFailure("network", true)
+            throw ImportFailure("network", true, diagnostic = ImportDiagnostics.exception(error))
         } finally {
             ImportWork.request.compareAndSet(connection, null)
             connection.disconnect()

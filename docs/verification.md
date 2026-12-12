@@ -58,3 +58,9 @@ For captures, set `KAGAZ_SCREENSHOTS` and `KAGAZ_SCREENSHOT_FONT` and run `flutt
 - Revoke the folder permission and recover it through the picker. Disable uploads during a scan and an upload. Re-enable uploads, rotate the import key, reconnect another enrolled device, and verify credentials and queued files are isolated on sign-out or switching accounts.
 - Preview, rename, delete and organize from two devices. Check document revisions and attachment counts, read imports encrypted before rotation after a clean sign-in and vault recovery, and verify cancellation leaves each Inbox selection intact.
 - Deny notification permission, then opt in and allow it. Verify background importing in both cases and check notification content and lock behavior. Exercise TalkBack and VoiceOver at large text sizes and verify the app switcher hides decrypted files.
+
+### Import diagnostics on Android
+
+In the signed app, tap **Sync Now**, then open **Settings → Auto Import → Import diagnostics**. The report refreshes while open and includes queue counts, Android worker states, and the latest scan or upload phase. It keeps the 12 most recent events with fixed error codes and any numeric HTTP status. The report stays on the device.
+
+Turn on **Allow screenshots** to capture the diagnostics. Verify that the screenshot contains only the redacted report. Leave the screen and reopen it to verify that screenshots are off again. Check that Android still blocks screenshots on the Vault and Inbox screens.

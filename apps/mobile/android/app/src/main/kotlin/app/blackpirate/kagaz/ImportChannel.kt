@@ -26,7 +26,7 @@ internal class ImportChannel(private val activity: MainActivity, val channel: Me
             "folder" -> pick(call, reply)
             "notifications" -> notification(call, reply)
             "account", "status", "configure", "provision", "device", "remove", "pause",
-            "importExisting", "reimport", "retry", "sync", "signOut" -> run(call.method, arguments(call), reply)
+            "importExisting", "reimport", "retry", "sync", "signOut", "diagnostics" -> run(call.method, arguments(call), reply)
             else -> reply.notImplemented()
         }
     }
@@ -94,6 +94,9 @@ internal class ImportChannel(private val activity: MainActivity, val channel: Me
                     if (method == "status") {
                         verifyAccount(store, args)
                         store.status(context)
+                    } else if (method == "diagnostics") {
+                        verifyAccount(store, args)
+                        null
                     } else if (method == "device") {
                         verifyAccount(store, args)
                         device(store)
@@ -102,7 +105,13 @@ internal class ImportChannel(private val activity: MainActivity, val channel: Me
                             if (store.preferences().optBoolean("enabled")) ImportWork.scan(context)
                         } else if (method == "sync") {
                             verifyAccount(store, args)
-                            ImportWork.scan(context, args["account"] as String)
+                            store.recordImportEvent(ImportPhase.SCHEDULE, "started")
+                            try {
+                                ImportWork.scan(context, args["account"] as String)
+                            } catch (error: Exception) {
+                                store.recordImportEvent(ImportPhase.SCHEDULE, ImportDiagnostics.exception(error))
+                                throw error
+                            }
                         } else {
                             ImportWork.interrupt()
                             ImportWork.mutex.withLock { change(store, method, args) }
@@ -110,7 +119,18 @@ internal class ImportChannel(private val activity: MainActivity, val channel: Me
                         null
                     }
                 }
-                activity.runOnUiThread { reply.success(value) }
+                activity.runOnUiThread {
+                    if (method == "diagnostics") {
+                        try {
+                            activity.startActivity(Intent(activity, ImportDiagnosticsActivity::class.java)
+                                .putExtra(ImportDiagnosticsActivity.DARK_MODE, args["dark"] == true))
+                        } catch (_: Exception) {
+                            reply.error("unavailable", null, null)
+                            return@runOnUiThread
+                        }
+                    }
+                    reply.success(value)
+                }
             } catch (failure: ImportFailure) {
                 activity.runOnUiThread { reply.error(failure.code, null, null) }
             } catch (_: SecurityException) {
