@@ -87,11 +87,20 @@ jobs:
             unzip -Z1 "$apk" | awk '/^classes([0-9]+)?[.]dex$/' > "$dex_dir/entries.txt"
             while IFS= read -r dex; do
               unzip -p "$apk" "$dex" > "$dex_dir/current.dex"
-              "$dexdump" "$dex_dir/current.dex" | awk -F"'" '/Class descriptor/{print $2}'
+              "$dexdump" "$dex_dir/current.dex" | awk -F"'" '
+                /Class descriptor/ { descriptor=$2; print descriptor }
+                descriptor == "Lcom/sun/jna/Native;" && /name[[:space:]]*:/ { print descriptor " " $2 }
+              '
             done < "$dex_dir/entries.txt" > "$classes"
             for binding in 'CallbackReference' 'Native$ffi_callback' 'Structure'; do
               if ! grep -Fxq "Lcom/sun/jna/$binding;" "$classes"; then
                 echo "::error::Missing JNA binding $binding in the $abi APK."
+                exit 1
+              fi
+            done
+            for method in initIDs dispose fromNative toNative nativeType; do
+              if ! grep -Fxq "Lcom/sun/jna/Native; $method" "$classes"; then
+                echo "::error::Missing JNA native initialization method $method in the $abi APK."
                 exit 1
               fi
             done
