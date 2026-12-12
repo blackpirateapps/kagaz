@@ -86,6 +86,32 @@ const _DocumentFilters _allDocuments = (
   attachments: _AttachmentFilter.any,
 );
 
+bool _matchesDocument(
+  VaultDocument doc,
+  _DocumentFilters filters,
+  String query,
+) {
+  if (filters.category case final category? when doc.category != category) {
+    return false;
+  }
+  if (filters.tag case final tag? when !doc.tags.contains(tag)) return false;
+  if (filters.attachments == _AttachmentFilter.withFiles &&
+      doc.attachments.isEmpty) {
+    return false;
+  }
+  if (filters.attachments == _AttachmentFilter.withoutFiles &&
+      doc.attachments.isNotEmpty) {
+    return false;
+  }
+  return query.isEmpty ||
+      [
+        doc.title,
+        doc.category.label,
+        ...doc.tags,
+        ...doc.attachments.map((attachment) => attachment.label),
+      ].any((value) => value.toLowerCase().contains(query));
+}
+
 class VaultList extends StatefulWidget {
   const VaultList({super.key, required this.driver, this.openInbox});
   final VoidCallback? openInbox;
@@ -136,7 +162,14 @@ class _VaultListState extends State<VaultList> {
       ?_filters.tag,
     }.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     final selected = await Navigator.of(context).push<_DocumentFilters>(
-      CupertinoPageRoute(builder: (_) => _DocumentFilterPage(_filters, tags)),
+      CupertinoPageRoute(
+        builder: (_) => _DocumentFilterPage(
+          _filters,
+          tags,
+          widget.driver,
+          _search.text.trim().toLowerCase(),
+        ),
+      ),
     );
     if (mounted && selected != null) setState(() => _filters = selected);
   }
@@ -154,25 +187,11 @@ class _VaultListState extends State<VaultList> {
         _filters.tag,
         if (_filters.attachments != _AttachmentFilter.any) _filters.attachments,
       ].nonNulls.length;
-      final visible = documents.where((doc) {
-        if (_filters.category case final category?
-            when doc.category != category)
-          return false;
-        if (_filters.tag case final tag? when !doc.tags.contains(tag))
-          return false;
-        if (_filters.attachments == _AttachmentFilter.withFiles &&
-            doc.attachments.isEmpty)
-          return false;
-        if (_filters.attachments == _AttachmentFilter.withoutFiles &&
-            doc.attachments.isNotEmpty)
-          return false;
-        return [
-          doc.title,
-          doc.category.label,
-          ...doc.tags,
-          ...doc.attachments.map((attachment) => attachment.label),
-        ].any((value) => value.toLowerCase().contains(query));
-      }).toList()..sort(_sort.compare);
+      final visible =
+          documents
+              .where((doc) => _matchesDocument(doc, _filters, query))
+              .toList()
+            ..sort(_sort.compare);
       return ColoredBox(
         color: p.canvas,
         child: SafeArea(
@@ -370,10 +389,12 @@ class _DocumentListAction extends StatelessWidget {
 }
 
 class _DocumentFilterPage extends StatefulWidget {
-  const _DocumentFilterPage(this.initial, this.tags);
+  const _DocumentFilterPage(this.initial, this.tags, this.driver, this.query);
 
   final _DocumentFilters initial;
   final List<String> tags;
+  final VaultDriver driver;
+  final String query;
 
   @override
   State<_DocumentFilterPage> createState() => _DocumentFilterPageState();
@@ -382,103 +403,224 @@ class _DocumentFilterPage extends StatefulWidget {
 class _DocumentFilterPageState extends State<_DocumentFilterPage> {
   late _DocumentFilters _draft = widget.initial;
 
-  Widget _option(String label, bool selected, VoidCallback onTap) => Semantics(
-    selected: selected,
-    child: VaultRow(
-      title: label,
-      trailing: selected
-          ? Icon(
-              CupertinoIcons.check_mark,
-              size: 18,
-              color: Palette(context).blue,
-            )
-          : const SizedBox(width: 18),
-      onTap: onTap,
-    ),
-  );
+  IconData _categoryIcon(Category? category) => switch (category) {
+    null => CupertinoIcons.square_grid_2x2,
+    Category.identity => CupertinoIcons.person_crop_circle,
+    Category.forms => CupertinoIcons.doc_text,
+    Category.signatures => CupertinoIcons.pencil,
+    Category.other => CupertinoIcons.folder,
+  };
+
+  IconData _attachmentIcon(_AttachmentFilter filter) => switch (filter) {
+    _AttachmentFilter.any => CupertinoIcons.doc_on_doc,
+    _AttachmentFilter.withFiles => CupertinoIcons.paperclip,
+    _AttachmentFilter.withoutFiles => CupertinoIcons.doc,
+  };
+
+  Widget _pill(String label, IconData icon, bool selected, VoidCallback onTap) {
+    final p = Palette(context);
+    final color = selected ? p.blue : p.label;
+    return Semantics(
+      selected: selected,
+      child: CupertinoButton(
+        borderRadius: BorderRadius.circular(30),
+        minimumSize: const Size.square(44),
+        color: selected ? p.blueTint : p.surface,
+        foregroundColor: color,
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+        onPressed: onTap,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(selected ? CupertinoIcons.check_mark : icon, size: 17),
+            const SizedBox(width: 7),
+            Flexible(child: Text(label, style: const TextStyle(fontSize: 15))),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _attachmentOption(_AttachmentFilter option) {
+    final p = Palette(context);
+    final selected = _draft.attachments == option;
+    return Semantics(
+      selected: selected,
+      child: VaultRow(
+        title: option.label,
+        titleSize: 16,
+        leading: IconTile(_attachmentIcon(option), TileTone.blue, size: 34),
+        trailing: Icon(
+          selected
+              ? CupertinoIcons.check_mark_circled_solid
+              : CupertinoIcons.circle,
+          color: selected ? p.blue : p.chevron,
+          size: 22,
+        ),
+        onTap: () => setState(
+          () => _draft = (
+            category: _draft.category,
+            tag: _draft.tag,
+            attachments: option,
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
-  Widget build(BuildContext context) => CupertinoPageScaffold(
-    navigationBar: CupertinoNavigationBar(
-      middle: const Text('Filter Documents'),
-      trailing: CupertinoButton(
-        padding: EdgeInsets.zero,
-        onPressed: () => Navigator.pop(context, _draft),
-        child: const Text('Apply'),
-      ),
-    ),
-    child: SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.all(16),
+  Widget build(BuildContext context) {
+    final p = Palette(context);
+    return CupertinoPageScaffold(
+      backgroundColor: p.canvas,
+      child: Column(
         children: [
-          const SectionTitle('Category'),
-          const SizedBox(height: 7),
-          Group(
-            children: [
-              for (final category in <Category?>[null, ...Category.values])
-                _option(
-                  category?.label ?? 'All categories',
-                  _draft.category == category,
-                  () => setState(
-                    () => _draft = (
-                      category: category,
-                      tag: _draft.tag,
-                      attachments: _draft.attachments,
+          Expanded(
+            child: CustomScrollView(
+              slivers: [
+                CupertinoSliverNavigationBar(
+                  largeTitle: const Text('Filters'),
+                  backgroundColor: p.canvas.withValues(alpha: .87),
+                  border: null,
+                  trailing: CupertinoButton(
+                    padding: const EdgeInsets.symmetric(horizontal: 5),
+                    minimumSize: const Size.square(44),
+                    onPressed: _draft == _allDocuments
+                        ? null
+                        : () => setState(() => _draft = _allDocuments),
+                    child: const Text('Clear'),
+                  ),
+                ),
+                SliverSafeArea(
+                  top: false,
+                  bottom: false,
+                  sliver: SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                    sliver: SliverList.list(
+                      children: [
+                        const SectionTitle('Category'),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final category in <Category?>[
+                              null,
+                              ...Category.values,
+                            ])
+                              _pill(
+                                category?.label ?? 'All categories',
+                                _categoryIcon(category),
+                                _draft.category == category,
+                                () => setState(
+                                  () => _draft = (
+                                    category: category,
+                                    tag: _draft.tag,
+                                    attachments: _draft.attachments,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 24),
+                        const SectionTitle('Attachments'),
+                        const SizedBox(height: 10),
+                        Group(
+                          indent: 61,
+                          children: [
+                            for (final option in _AttachmentFilter.values)
+                              _attachmentOption(option),
+                          ],
+                        ),
+                        if (widget.tags.isNotEmpty) ...[
+                          const SizedBox(height: 24),
+                          const SectionTitle('Tag'),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final tag in <String?>[null, ...widget.tags])
+                                _pill(
+                                  tag ?? 'All tags',
+                                  CupertinoIcons.tag,
+                                  _draft.tag == tag,
+                                  () => setState(
+                                    () => _draft = (
+                                      category: _draft.category,
+                                      tag: tag,
+                                      attachments: _draft.attachments,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                 ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          const SectionTitle('Attachments'),
-          const SizedBox(height: 7),
-          Group(
-            children: [
-              for (final option in _AttachmentFilter.values)
-                _option(
-                  option.label,
-                  _draft.attachments == option,
-                  () => setState(
-                    () => _draft = (
-                      category: _draft.category,
-                      tag: _draft.tag,
-                      attachments: option,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          if (widget.tags.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            const SectionTitle('Tag'),
-            const SizedBox(height: 7),
-            Group(
-              children: [
-                for (final tag in <String?>[null, ...widget.tags])
-                  _option(
-                    tag ?? 'All tags',
-                    _draft.tag == tag,
-                    () => setState(
-                      () => _draft = (
-                        category: _draft.category,
-                        tag: tag,
-                        attachments: _draft.attachments,
-                      ),
-                    ),
-                  ),
               ],
             ),
-          ],
-          CupertinoButton(
-            onPressed: _draft == _allDocuments
-                ? null
-                : () => setState(() => _draft = _allDocuments),
-            child: const Text('Clear Filters'),
+          ),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: p.surface,
+              border: Border(
+                top: BorderSide(
+                  width: 1 / MediaQuery.devicePixelRatioOf(context),
+                  color: p.separator,
+                ),
+              ),
+            ),
+            child: SafeArea(
+              top: false,
+              minimum: const EdgeInsets.fromLTRB(16, 9, 16, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ListenableBuilder(
+                    listenable: widget.driver,
+                    builder: (context, _) {
+                      final count = widget.driver.documents
+                          .where(
+                            (doc) =>
+                                _matchesDocument(doc, _draft, widget.query),
+                          )
+                          .length;
+                      return Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          '$count matching ${count == 1 ? 'document' : 'documents'}',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 14, color: p.secondary),
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  CupertinoButton.filled(
+                    foregroundColor: p.dark ? p.canvas : CupertinoColors.white,
+                    borderRadius: BorderRadius.circular(28),
+                    minimumSize: const Size.fromHeight(48),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
+                    ),
+                    onPressed: () => Navigator.pop(context, _draft),
+                    child: const Text(
+                      'Apply',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ],
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _RoundAction extends StatelessWidget {
@@ -984,12 +1126,12 @@ class _DocumentDetailsState extends State<DocumentDetails>
                                     subtitle: attachment.subtitle,
                                     padding: 6,
                                     leading: AttachmentThumbnail(
-                                            key: ValueKey(attachment.id),
-                                            driver: driver,
-                                            file: attachment,
-                                            documentId: doc.id,
-                                            fallback: fileIcon(attachment.kind),
-                                          ),
+                                      key: ValueKey(attachment.id),
+                                      driver: driver,
+                                      file: attachment,
+                                      documentId: doc.id,
+                                      fallback: fileIcon(attachment.kind),
+                                    ),
                                     onTap: _working
                                         ? null
                                         : () => openAttachment(doc, attachment),

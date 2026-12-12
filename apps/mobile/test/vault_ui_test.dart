@@ -635,6 +635,33 @@ void main() {
     expect(find.text('No matching documents'), findsOneWidget);
   });
 
+  testWidgets('filter controls and result count fit a narrow dark screen', (tester) async {
+    final vault = _SyntheticVault()..appearance = Appearance.dark;
+    await _show(tester, vault, size: const Size(320, 600));
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    await _tapText(tester, 'Filter');
+    expect(find.text('4 matching documents'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('With attachments'),
+      95,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await Scrollable.ensureVisible(
+      tester.element(find.text('With attachments')),
+      alignment: .45,
+    );
+    await tester.pumpAndSettle();
+    await _tapText(tester, 'With attachments');
+    expect(find.text('Clear').hitTestable(), findsOneWidget);
+    await _capture(tester, 'filters-dark-large-text');
+    expect(tester.takeException(), isNull);
+    await _tapText(tester, 'Clear');
+    await _tapText(tester, 'Apply');
+    expect(find.text('Filter').hitTestable(), findsOneWidget);
+  });
+
   testWidgets('recovery key can be copied before confirming activation', (tester) async {
     final vault = _RecoveryVault();
     final copied = <String>[];
