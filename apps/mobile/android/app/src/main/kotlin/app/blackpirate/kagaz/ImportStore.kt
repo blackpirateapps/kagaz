@@ -64,6 +64,9 @@ internal class ImportStore(context: Context) : SQLiteOpenHelper(context, "auto-i
     fun preferences(): JSONObject = JSONObject(get("settings") ?: "{}")
     fun credential(): JSONObject? = get("credential")?.let { JSONObject(LocalImportSecrets.open("credential:${get("account")}", it)) }
 
+    fun credentialReady(value: JSONObject? = credential()): Boolean =
+        get("authRequired") != "true" && (value?.optLong("expiresAt") ?: 0) > System.currentTimeMillis() / 1000
+
     fun credential(value: JSONObject) {
         set("credential", LocalImportSecrets.seal("credential:${get("account")}", value.toString()))
     }
@@ -190,22 +193,26 @@ internal class ImportStore(context: Context) : SQLiteOpenHelper(context, "auto-i
         val folders = folderList()
         val pending = count("'waiting','encrypted','retry'")
         val failed = count("'failed'")
+        val enabled = prefs.optBoolean("enabled")
+        val manual = !enabled && ImportWork.manualPending(context)
+        val current = get("activity")
+        val ready = credentialReady()
         val activity = when {
-            !prefs.optBoolean("enabled") -> "paused"
-            get("activity") == "scanning" || get("activity") == "uploading" -> get("activity")
+            (enabled || manual) && current in listOf("scanning", "uploading") -> current
             folders.any { it.denied } -> "permission"
-            get("activity") == "scan_failed" -> "scan_failed"
-            get("authRequired") == "true" || credential()?.optLong("expiresAt")?.let {
-                it <= System.currentTimeMillis() / 1000
-            } != false -> "auth"
+            current == "scan_failed" -> "scan_failed"
+            (enabled || get("authRequired") == "true") && !ready -> "auth"
+            !enabled && !manual -> "paused"
             pending > 0 && !ImportWork.connected(context, false) -> "network"
             pending > 0 && prefs.optBoolean("wifi", true) && !ImportWork.connected(context, true) -> "wifi"
             failed > 0 -> "failed"
             pending > 0 -> "pending"
+            manual -> "queued"
             else -> "idle"
         }
         return mapOf(
-            "enabled" to prefs.optBoolean("enabled"),
+            "enabled" to enabled,
+            "credentialReady" to ready,
             "wifi" to prefs.optBoolean("wifi", true),
             "recursive" to prefs.optBoolean("recursive", true),
             "existing" to prefs.optBoolean("existing"),

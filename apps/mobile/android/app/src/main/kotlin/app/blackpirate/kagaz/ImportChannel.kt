@@ -101,7 +101,7 @@ internal class ImportChannel(private val activity: MainActivity, val channel: Me
                             if (store.preferences().optBoolean("enabled")) ImportWork.scan(context)
                         } else if (method == "sync") {
                             verifyAccount(store, args)
-                            if (store.preferences().optBoolean("enabled")) ImportWork.scan(context)
+                            ImportWork.scan(context, args["account"] as String)
                         } else {
                             ImportWork.interrupt()
                             ImportWork.mutex.withLock { change(store, method, args) }
@@ -187,8 +187,13 @@ internal class ImportChannel(private val activity: MainActivity, val channel: Me
                 WHERE state='failed'""")
             "notifications" -> store.set("settings", prefs.put("notifications", args["value"] == true).toString())
         }
-        if (method == "configure" && args["key"] == "wifi" && prefs.optBoolean("enabled")) {
-            ImportWork.upload(context, prefs.optBoolean("wifi", true), replace = true)
+        if (method == "configure" && args["key"] == "enabled" && !prefs.optBoolean("enabled")) {
+            ImportWork.cancel(context)
+        }
+        if (method == "configure" && args["key"] == "wifi") {
+            val wifi = prefs.optBoolean("wifi", true)
+            ImportWork.refreshManualNetwork(context, wifi, args["account"] as String)
+            if (prefs.optBoolean("enabled")) ImportWork.upload(context, wifi, replace = true)
         }
         if (method == "retry" || method == "provision" || method == "enroll" ||
             method == "importExisting" || method == "reimport" || method == "pause" || method == "configure") {

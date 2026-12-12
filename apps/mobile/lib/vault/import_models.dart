@@ -18,6 +18,7 @@ class WatchedFolder {
 class AutoImportStatus {
   const AutoImportStatus({
     this.enabled = false,
+    this.credentialReady = false,
     this.wifi = true,
     this.recursive = true,
     this.existing = false,
@@ -37,6 +38,7 @@ class AutoImportStatus {
   factory AutoImportStatus.fromMap(Map<Object?, Object?> map) =>
       AutoImportStatus(
         enabled: map['enabled'] == true,
+        credentialReady: map['credentialReady'] == true,
         wifi: map['wifi'] != false,
         recursive: map['recursive'] != false,
         existing: map['existing'] == true,
@@ -66,7 +68,13 @@ class AutoImportStatus {
   static DateTime? _time(Object? value) =>
       value is int ? DateTime.fromMillisecondsSinceEpoch(value) : null;
 
-  final bool enabled, wifi, recursive, existing, notifications, scanSucceeded;
+  final bool enabled,
+      credentialReady,
+      wifi,
+      recursive,
+      existing,
+      notifications,
+      scanSucceeded;
   final int minutes, pending, failed;
   final String activity;
   final String? failureReason;

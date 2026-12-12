@@ -246,12 +246,20 @@ class _AutoImportScreenState extends State<AutoImportScreen> {
           MediaQuery.sizeOf(context).width >= 360 &&
           MediaQuery.textScalerOf(context).scale(16) <= 20;
       final supported = driver.supportsAutoImport;
-      final running = ['scanning', 'uploading'].contains(status.activity);
+      final running = [
+        'queued',
+        'scanning',
+        'uploading',
+      ].contains(status.activity);
+      final canSync = status.folders.any(
+        (folder) => !folder.paused && !folder.permissionLost,
+      );
       return ColoredBox(
         color: p.canvas,
         child: SafeArea(
           bottom: false,
           child: ListView(
+            key: const Key('auto-import-scroll'),
             padding: const EdgeInsets.fromLTRB(16, 5, 16, 20),
             children: [
               Align(
@@ -424,9 +432,7 @@ class _AutoImportScreenState extends State<AutoImportScreen> {
                   context,
                   running ? 'Syncing…' : 'Sync Now',
                   CupertinoIcons.arrow_2_circlepath,
-                  !status.enabled || status.folders.isEmpty || running || _busy
-                      ? null
-                      : () => _run('sync'),
+                  !canSync || running || _busy ? null : () => _run('sync'),
                 ),
                 const SizedBox(height: 11),
                 Text(
@@ -538,13 +544,19 @@ class _AutoImportScreenState extends State<AutoImportScreen> {
     'uploading' => 'Encrypting and uploading files…',
     'permission' =>
       'Folder access required. Reconnect the affected folder to continue.',
-    'auth' => 'Sign-in required for automatic uploads. Reconnect this device.',
+    'auth' => 'Reconnect this device to the vault service to upload files.',
     'wifi' => 'Waiting for an unmetered Wi-Fi connection.',
     'network' => 'Waiting for a network connection.',
     'pending' => '${fileCount(status.pending)} waiting to upload.',
     'failed' => 'Some files could not be uploaded.',
     'scan_failed' => 'The scan could not finish. Try syncing again.',
-    'paused' => 'Automatic uploads paused.',
+    'queued' => 'Sync requested. Waiting for Android to start.',
+    'paused' =>
+      status.folders.isEmpty
+          ? 'Add a folder to sync files.'
+          : status.folders.every((folder) => folder.paused)
+          ? 'Resume a watched folder to sync files.'
+          : 'Automatic uploads are paused. You can still sync manually.',
     _ =>
       status.enabled && status.folders.isEmpty
           ? 'Add a folder to begin scanning.'

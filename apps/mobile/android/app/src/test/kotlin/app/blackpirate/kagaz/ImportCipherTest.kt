@@ -103,6 +103,15 @@ class ImportCipherTest {
     }
 
     @Test
+    fun onlyExplicitSyncRunsForTheActiveAccountWhenAutomaticUploadsArePaused() {
+        assertEquals(true, ImportWork.allowed(automatic = false, account = account, requested = account))
+        assertFalse(ImportWork.allowed(automatic = false, account = account, requested = null))
+        assertEquals(true, ImportWork.allowed(automatic = true, account = account, requested = null))
+        assertFalse(ImportWork.allowed(automatic = true, account = account, requested = id))
+        assertFalse(ImportWork.allowed(automatic = true, account = null, requested = account))
+    }
+
+    @Test
     fun recognizesIncompleteNamesAndValidatesMagic() {
         for (name in listOf("file.pdf.PART", "scan.tmp", "scan.crdownload", ".hidden")) {
             assertEquals(name, true, temporary(name))

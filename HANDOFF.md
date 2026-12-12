@@ -58,3 +58,8 @@ Verify copying into another app and uploading a JPEG and a PNG from the Android 
 - Staging migration and deployment, physical-device background execution, persistent URI grants and Keystore checks, reboot, second-device recovery, and TalkBack and VoiceOver acceptance are pending. [Verification steps](docs/verification.md#auto-import)
 - The initial GitHub test run exposed a narrow-screen settings timestamp overflow with Flutter’s default test font. The timestamp now wraps within its allotted width, and the 320 × 600 test scrolls to the Inbox entry before tapping. All six reference-size and theme cases passed with the default font after the fix.
 - The signed workflow found a corrupt Android SDK CMake download during Gradle configuration. It now installs and checks CMake 3.22.1 during SDK setup with retries. The signing and APK verification steps use the existing workflow.
+
+### Manual Sync Now
+
+- **Sync Now** requests an account-bound one-time scan and upload for active watched folders. The automatic-upload switch governs recurring and app-open work. Manual uploads still follow the Wi-Fi preference, and the app can queue files offline.
+- Verified 33 Flutter tests, including the paused-state Sync Now button, and five Android JVM tests, including the paused-worker account check. Release Kotlin compilation passed. Staging still serves the previous Worker, and physical-device manual sync is pending.

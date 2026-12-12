@@ -1068,6 +1068,40 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets('Sync Now works with automatic uploads off and a watched folder', (tester) async {
+    final vault = _ImportVault()
+      ..autoImport = const AutoImportStatus(
+        activity: 'paused',
+        folders: [WatchedFolder('folder', 'Documents/Kagaz', false, false)],
+      );
+    await _show(tester, vault);
+    await _tapText(tester, 'Settings');
+    await _tapText(tester, 'Auto Import');
+    final paused = find.text('Automatic uploads are paused. You can still sync manually.');
+    await tester.scrollUntilVisible(
+      paused,
+      90,
+      scrollable: find.descendant(
+        of: find.byKey(const Key('auto-import-scroll')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(paused, findsOneWidget);
+    await _tapText(tester, 'Sync Now');
+    expect(vault.requests, ['sync']);
+    expect(vault.autoImport.enabled, isFalse);
+
+    vault.autoImport = const AutoImportStatus(
+      activity: 'paused',
+      folders: [WatchedFolder('folder', 'Documents/Kagaz', true, false)],
+    );
+    vault.notifyListeners();
+    await tester.pumpAndSettle();
+    final sync = find.ancestor(of: find.text('Sync Now'), matching: find.byType(CupertinoButton));
+    expect(tester.widget<CupertinoButton>(sync).onPressed, isNull);
+  });
+
   for (final (width, height) in [(390, 844), (360, 800), (320, 600)]) {
     for (final theme in [Appearance.light, Appearance.dark]) {
       testWidgets(

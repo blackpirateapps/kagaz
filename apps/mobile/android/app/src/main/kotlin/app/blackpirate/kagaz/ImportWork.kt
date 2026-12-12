@@ -16,6 +16,7 @@ import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
+import androidx.work.Data
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
@@ -45,12 +46,19 @@ internal object ImportWork {
         request.get()?.disconnect()
     }
     private const val periodic = "kagaz-auto-import-periodic"
-    private const val manual = "kagaz-auto-import-scan"
+    private const val opportunisticScan = "kagaz-auto-import-scan"
     private const val uploads = "kagaz-auto-import-upload"
+    private const val manualScan = "kagaz-manual-import-scan"
+    private const val manualUpload = "kagaz-manual-import-upload"
+    private const val manualTag = "kagaz-manual-import"
+    const val requestedAccount = "requestedAccount"
+
+    fun allowed(automatic: Boolean, account: String?, requested: String?): Boolean =
+        account != null && (if (requested == null) automatic else requested == account)
 
     fun schedule(context: Context, preferences: JSONObject) {
         if (!preferences.optBoolean("enabled")) {
-            cancel(context)
+            cancel(context, includeManual = false)
             return
         }
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(periodic,
@@ -60,27 +68,45 @@ internal object ImportWork {
         scan(context)
     }
 
-    fun scan(context: Context) {
-        WorkManager.getInstance(context).enqueueUniqueWork(manual, ExistingWorkPolicy.KEEP,
-            OneTimeWorkRequestBuilder<ImportScanWorker>()
-                .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build()).build())
+    fun scan(context: Context, account: String? = null) {
+        val request = OneTimeWorkRequestBuilder<ImportScanWorker>()
+            .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build())
+        if (account != null) request.addTag(manualTag).setInputData(manualInput(account))
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            if (account == null) opportunisticScan else manualScan, ExistingWorkPolicy.KEEP, request.build())
     }
 
-    fun upload(context: Context, wifi: Boolean, replace: Boolean = false) {
+    fun upload(context: Context, wifi: Boolean, replace: Boolean = false, account: String? = null) {
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(if (wifi) NetworkType.UNMETERED else NetworkType.CONNECTED)
             .setRequiresBatteryNotLow(true).build()
-        WorkManager.getInstance(context).enqueueUniqueWork(uploads,
-            if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
-            OneTimeWorkRequestBuilder<ImportUploadWorker>()
-                .setInitialDelay(ImportStore.STABILITY_MILLIS, TimeUnit.MILLISECONDS)
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-                .setConstraints(constraints).build())
+        val request = OneTimeWorkRequestBuilder<ImportUploadWorker>()
+            .setInitialDelay(ImportStore.STABILITY_MILLIS, TimeUnit.MILLISECONDS)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .setConstraints(constraints)
+        if (account != null) request.addTag(manualTag).setInputData(manualInput(account))
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            if (account == null) uploads else manualUpload,
+            if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, request.build())
     }
 
-    fun cancel(context: Context) {
+    private fun manualInput(account: String): Data =
+        Data.Builder().putString(requestedAccount, account).build()
+
+    fun manualPending(context: Context): Boolean =
+        WorkManager.getInstance(context).getWorkInfosByTag(manualTag).get().any { !it.state.isFinished }
+
+    fun refreshManualNetwork(context: Context, wifi: Boolean, account: String) {
         val manager = WorkManager.getInstance(context)
-        listOf(periodic, manual, uploads).forEach(manager::cancelUniqueWork)
+        if (manager.getWorkInfosForUniqueWork(manualUpload).get().any { !it.state.isFinished }) {
+            upload(context, wifi, replace = true, account = account)
+        }
+    }
+
+    fun cancel(context: Context, includeManual: Boolean = true) {
+        val manager = WorkManager.getInstance(context)
+        listOf(periodic, opportunisticScan, uploads).forEach(manager::cancelUniqueWork)
+        if (includeManual) manager.cancelAllWorkByTag(manualTag)
     }
 
     fun connected(context: Context, wifi: Boolean): Boolean {
@@ -95,11 +121,12 @@ internal object ImportWork {
 class ImportScanWorker(context: Context, parameters: WorkerParameters) : Worker(context, parameters) {
     override fun doWork(): Result = ImportWork.mutex.withLock {
         val epoch = ImportWork.epoch.get()
+        val requested = inputData.getString(ImportWork.requestedAccount)
         val check = { if (isStopped || epoch != ImportWork.epoch.get()) throw ImportFailure("paused") }
         try {
             ImportStore(applicationContext).use { store ->
                 val prefs = store.preferences()
-                if (!prefs.optBoolean("enabled")) return Result.success()
+                if (!ImportWork.allowed(prefs.optBoolean("enabled"), store.get("account"), requested)) return Result.success()
                 val provider = ImportFolders(applicationContext.contentResolver)
                 val started = System.currentTimeMillis()
                 var success = true
@@ -132,13 +159,18 @@ class ImportScanWorker(context: Context, parameters: WorkerParameters) : Worker(
                 } finally {
                     store.set("activity", "idle")
                 }
-                if (store.pendingActive() && store.get("authRequired") != "true") {
-                    ImportWork.upload(applicationContext, prefs.optBoolean("wifi", true))
+                check()
+                if (store.pendingActive()) {
+                    if (store.credentialReady()) {
+                        ImportWork.upload(applicationContext, prefs.optBoolean("wifi", true), account = requested)
+                    } else {
+                        store.set("authRequired", "true")
+                    }
                 }
                 Result.success()
             }
-        } catch (_: ImportFailure) {
-            Result.success()
+        } catch (failure: ImportFailure) {
+            if (requested != null && failure.code == "paused") Result.retry() else Result.success()
         } catch (_: Exception) {
             runCatching { ImportStore(applicationContext).use { it.set("activity", "scan_failed"); it.set("scanSucceeded", "false") } }
             Result.retry()
@@ -149,10 +181,12 @@ class ImportScanWorker(context: Context, parameters: WorkerParameters) : Worker(
 class ImportUploadWorker(context: Context, parameters: WorkerParameters) : Worker(context, parameters) {
     override fun doWork(): Result = ImportWork.mutex.withLock {
         val epoch = ImportWork.epoch.get()
+        val requested = inputData.getString(ImportWork.requestedAccount)
         try {
             ImportStore(applicationContext).use { store ->
                 val prefs = store.preferences()
-                if (!prefs.optBoolean("enabled")) return Result.success()
+                val owner = store.get("account") ?: return Result.success()
+                if (!ImportWork.allowed(prefs.optBoolean("enabled"), owner, requested)) return Result.success()
                 val check = {
                     if (isStopped || epoch != ImportWork.epoch.get()) throw ImportFailure("paused")
                     if (!ImportWork.connected(applicationContext, prefs.optBoolean("wifi", true))) {
@@ -160,9 +194,8 @@ class ImportUploadWorker(context: Context, parameters: WorkerParameters) : Worke
                     }
                 }
                 check()
-                val owner = store.get("account") ?: return Result.success()
                 val credential = store.credential()
-                if (credential == null || credential.optLong("expiresAt") <= System.currentTimeMillis() / 1000) {
+                if (credential == null || !store.credentialReady(credential)) {
                     store.set("authRequired", "true")
                     return Result.success()
                 }
@@ -203,7 +236,11 @@ class ImportUploadWorker(context: Context, parameters: WorkerParameters) : Worke
                 if (store.get("authRequired") == "true" || !store.pendingActive()) Result.success() else Result.retry()
             }
         } catch (failure: ImportFailure) {
-            if (failure.retryable) Result.retry() else Result.success()
+            if (failure.retryable || (requested != null && failure.code == "paused")) {
+                Result.retry()
+            } else {
+                Result.success()
+            }
         } catch (_: LinkageError) {
             runCatching { ImportStore(applicationContext).use { it.set("activity", "scan_failed") } }
             Result.failure()

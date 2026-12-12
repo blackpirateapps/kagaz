@@ -877,12 +877,44 @@ class MobileVault extends VaultDriver {
     Map<String, Object?> args = const {},
   ]) => _guard(() async {
     final repo = _open;
+    final syncing = command == 'sync';
+    VaultException? missingImportApi;
     if (command == 'connect' ||
         command == 'rotate' ||
+        (syncing && !_auto.credentialReady) ||
         (command == 'configure' &&
             args['key'] == 'enabled' &&
             args['value'] == true)) {
-      final key = await repo.provisionImportKey(rotate: command == 'rotate');
+      try {
+        await _provisionAutoImport(repo, rotate: command == 'rotate');
+      } on VaultException catch (error) {
+        if (!syncing) rethrow;
+        if (error.code == 'import_unavailable') {
+          missingImportApi = error;
+        } else if (error.code != 'network') {
+          rethrow;
+        }
+        // Keep local discovery available when the service cannot authorize uploads.
+      }
+    }
+    repo.checkOpen();
+    if (command == 'folder' || command == 'notifications') {
+      await _platform(() => _nativeImport(command, args));
+    } else if (command == 'connect' && !_auto.enabled) {
+      await _nativeImport('sync');
+    } else if (command != 'connect' && command != 'rotate') {
+      await _nativeImport(command, args);
+    }
+    await refreshAutoImport();
+    if (missingImportApi != null) throw missingImportApi;
+  });
+
+  Future<void> _provisionAutoImport(
+    VaultRepository repo, {
+    required bool rotate,
+  }) async {
+    try {
+      final key = await repo.provisionImportKey(rotate: rotate);
       final id = await _nativeImport<String>('device');
       repo.checkOpen();
       final credential = await api.json('POST', 'imports/devices', {
@@ -896,14 +928,16 @@ class MobileVault extends VaultDriver {
         'publicKey': encodeBytes(key.publicKey),
         'origin': api.origin,
       });
+    } on VaultException catch (error) {
+      if (error.code == 'not_found') {
+        throw const VaultException(
+          'Auto Import uploads are unavailable on this vault server.',
+          code: 'import_unavailable',
+        );
+      }
+      rethrow;
     }
-    if (command == 'folder' || command == 'notifications') {
-      await _platform(() => _nativeImport(command, args));
-    } else if (command != 'connect' && command != 'rotate') {
-      await _nativeImport(command, args);
-    }
-    await refreshAutoImport();
-  });
+  }
 
   @override
   Future<List<({String id, DateTime expires})>> importDevices() =>
