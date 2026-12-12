@@ -37,7 +37,7 @@ The later account requirement adds username/password signup and sign-in alongsid
 ## Staging
 
 - Worker `kagaz-api-staging` serves [kagaz-staging.blackpiratex.com](https://kagaz-staging.blackpiratex.com/v1/health). The health endpoint returned `{"ok":true}`. An unregistered synthetic account received the expected `401 account_credentials_invalid` response from password sign-in.
-- The Worker uses the private R2 Standard bucket `kagaz-private-staging`, the Turso libSQL database `kagaz-staging`, and a reconciliation cron that runs every five minutes. Both SQL migrations have been applied. Cloudflare stores `TURSO_URL` and `TURSO_TOKEN` as Worker secrets.
+- The Worker uses the private R2 Standard bucket `kagaz-private-staging`, the Turso libSQL database `kagaz-staging`, and a reconciliation cron that runs every five minutes. All three SQL migrations have been applied. Cloudflare stores `TURSO_URL` and `TURSO_TOKEN` as Worker secrets.
 - The last staging deploy used the ignored local file `services/api/.wrangler/kagaz-staging.toml`. In a fresh checkout, restore the staging custom domain and passkey variables before redeploying. See [deployment setup](docs/setup.md). [Android Digital Asset Links](https://kagaz-staging.blackpiratex.com/.well-known/assetlinks.json) serves the configured release signing association.
 - Create an account in the installed app under **Create account with invite**. An operator can generate a fresh single-use code with `npm run invite -- 30` in `services/api`, using the staging database connection in the environment.
 
@@ -55,11 +55,17 @@ Verify copying into another app and uploading a JPEG and a PNG from the Android 
 - The account Inbox supports finalized file previews, rename and delete, multi-selection, and organization into new or existing documents. A single revision-checked transaction moves encrypted object references and rewraps file keys without rewriting R2. Key rotation retains old encrypted key envelopes. The mobile app keeps Inbox access on iOS.
 - Apply `0003_auto_import.sql` in staging before deploying the updated Worker. [Deployment and Android setup](docs/setup.md#automatic-folder-import), [API](docs/api.md#auto-import), [security design](docs/auto-import-design.md), [wire format](docs/crypto-format.md#automatic-imports-format-1)
 - Local verification passed 32 Flutter tests, Android JVM encryption tests and release Kotlin compilation, and the Worker integration suite with two migration passes against local libSQL and emulated R2. Staging health returned `{"ok":true}` from the existing deployment. The reference screens were rendered in light and dark at three sizes. The repository’s workflow builds signed APKs after the push.
-- Staging migration and deployment, physical-device background execution, persistent URI grants and Keystore checks, reboot, second-device recovery, and TalkBack and VoiceOver acceptance are pending. [Verification steps](docs/verification.md#auto-import)
+- Physical-device background execution, persistent URI grants and Keystore checks, reboot, second-device recovery, and TalkBack and VoiceOver acceptance are pending. [Verification steps](docs/verification.md#auto-import)
 - The initial GitHub test run exposed a narrow-screen settings timestamp overflow with Flutter’s default test font. The timestamp now wraps within its allotted width, and the 320 × 600 test scrolls to the Inbox entry before tapping. All six reference-size and theme cases passed with the default font after the fix.
 - The signed workflow found a corrupt Android SDK CMake download during Gradle configuration. It now installs and checks CMake 3.22.1 during SDK setup with retries. The signing and APK verification steps use the existing workflow.
 
 ### Manual Sync Now
 
 - **Sync Now** requests an account-bound one-time scan and upload for active watched folders. The automatic-upload switch governs recurring and app-open work. Manual uploads still follow the Wi-Fi preference, and the app can queue files offline.
-- Verified 33 Flutter tests, including the paused-state Sync Now button, and five Android JVM tests, including the paused-worker account check. Release Kotlin compilation passed. Staging still serves the previous Worker, and physical-device manual sync is pending.
+- Verified 33 Flutter tests, including the paused-state Sync Now button, and five Android JVM tests, including the paused-worker account check. Release Kotlin compilation passed. Physical-device manual sync is pending.
+
+### Staging Auto Import rollout
+
+- Applied `0003_auto_import.sql` to `kagaz-staging` and reran the operator migration command to verify the stored checksums. Deployed Worker version `7b3e0671-46b7-441f-a2fa-4cbd45fb0110` with the existing staging domain, private bucket, and five-minute cron.
+- Staging passed API health, import credential enrollment and renewal, upload scope enforcement, synthetic ciphertext upload and finalization, Inbox download and removal, and credential revocation on sign-out. Removed the synthetic account records and queued its object for reconciliation.
+- With the signed app from `7b3f538`, **Reconnect uploads** can enroll this device and **Sync Now** can use the staging service. Android folder and background execution still require device verification.
