@@ -98,6 +98,11 @@ abstract class VaultDriver extends ChangeNotifier {
     String? recovery,
     AccountPasswordPrompt? requestAccountPassword,
   });
+  Future<Uri> createInvite({
+    AccountPasswordPrompt? requestAccountPassword,
+  }) async => throw const VaultException('Invitations are unavailable.');
+  Future<void> shareInvite(Uri link, {Rect? origin}) async =>
+      throw const VaultException('Sharing is unavailable.');
   Future<void> addPasskey({AccountPasswordPrompt? requestAccountPassword});
   Future<List<PasskeyInfo>> passkeys();
   Future<void> removePasskey(String id);

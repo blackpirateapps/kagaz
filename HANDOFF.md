@@ -83,3 +83,8 @@ Verify copying into another app and uploading a JPEG and a PNG from the Android 
 - **Settings → Auto Import → Import diagnostics** shows queue counts, readiness, WorkManager states, network and battery conditions, and recent scan and upload phases with allowlisted error codes and HTTP statuses. The local report excludes filenames, folder paths, account identifiers, credentials, and raw exception text.
 - **Allow screenshots** applies to the separate diagnostics window and resets when it pauses. The main vault window continues using Android screenshot protection.
 - All 35 Flutter tests and seven Android JVM tests passed, including the settings entry and event redaction and retention. Release Kotlin compilation passed. Android screenshot capture and the user’s pending queue still need on-device verification. [Diagnostic verification](docs/verification.md#import-diagnostics-on-android)
+
+## Shared signup invitations
+
+- **Settings → Share Invite Link** verifies the account before creating a single-use invitation that expires in 24 hours. Each account can issue five per UTC day. The HTTPS landing page can open mobile signup with the invitation filled in, and signup accepts a pasted link or code. The Worker stores the code hash and the browser keeps the code in the URL fragment.
+- Flutter passed 36 tests. TypeScript checks and both Worker integration cases passed, including authenticated issuance, proof replay rejection and single-use redemption. Deploy the updated Worker before verifying the landing page, native link opening, and share sheet on signed devices.

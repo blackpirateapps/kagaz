@@ -2,27 +2,33 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../vault/driver.dart';
 import '../vault/models.dart';
+import '../vault/invitation.dart';
+import '../vault/platform.dart';
 import 'design.dart';
 
 class AccountGate extends StatefulWidget {
-  const AccountGate({super.key, required this.driver, required this.stage});
+  const AccountGate({
+    super.key,
+    required this.driver,
+    required this.stage,
+    this.invite,
+  });
   final VaultDriver driver;
   final VaultStage stage;
+  final String? invite;
   @override
   State<AccountGate> createState() => _AccountGateState();
 }
 
 class _AccountGateState extends State<AccountGate> {
-  final _invite = TextEditingController();
+  late final _invite = TextEditingController(text: widget.invite);
   final _username = TextEditingController();
   final _accountPassword = TextEditingController();
   final _accountConfirmation = TextEditingController();
   final _password = TextEditingController();
   final _confirmation = TextEditingController();
-  bool _withInvite = false, _withUsername = false,
-      _busy = false,
-      _saved = false,
-      _restoreFailed = false;
+  late bool _withInvite = widget.invite != null, _withUsername = _withInvite;
+  bool _busy = false, _saved = false, _restoreFailed = false;
   String? _recovery, _error;
 
   VaultDriver get driver => widget.driver;
@@ -70,9 +76,9 @@ class _AccountGateState extends State<AccountGate> {
   }
 
   Future<void> _submitSignIn() => run(() async {
-    final invite = _withInvite ? _invite.text.trim() : null;
-    if (invite != null && invite.isEmpty) {
-      throw const VaultException('Enter your invitation code.');
+    final invite = _withInvite ? invitationCode(_invite.text) : null;
+    if (_withInvite && invite == null) {
+      throw const VaultException('Enter a valid invitation code or link.');
     }
     if (_withUsername) {
       final name = _username.text.trim();
@@ -84,7 +90,9 @@ class _AccountGateState extends State<AccountGate> {
         throw const VaultException('The two account passwords do not match.');
       }
       if (_withInvite && password.runes.length < 15) {
-        throw const VaultException('Use at least 15 characters for your account password.');
+        throw const VaultException(
+          'Use at least 15 characters for your account password.',
+        );
       }
       await driver.signInWithPassword(name, password, invite: invite);
     } else {
@@ -110,14 +118,21 @@ class _AccountGateState extends State<AccountGate> {
           child: const Text('Sign in with username'),
         ),
         CupertinoButton(
-          onPressed: _busy ? null : () => _chooseSignIn(invite: true, username: true),
+          onPressed: _busy
+              ? null
+              : () => _chooseSignIn(invite: true, username: true),
           child: const Text('Create account with invite'),
         ),
       ];
     }
     return [
       if (_withInvite) ...[
-        secretField(context, _invite, 'Invitation code', obscure: false),
+        secretField(
+          context,
+          _invite,
+          'Invitation code or link',
+          obscure: false,
+        ),
         const SizedBox(height: 10),
       ],
       if (_withUsername) ...[
@@ -126,7 +141,11 @@ class _AccountGateState extends State<AccountGate> {
         secretField(context, _accountPassword, 'Account password'),
         if (_withInvite) ...[
           const SizedBox(height: 10),
-          secretField(context, _accountConfirmation, 'Confirm account password'),
+          secretField(
+            context,
+            _accountConfirmation,
+            'Confirm account password',
+          ),
           const SizedBox(height: 8),
           Text(
             'Use at least 15 characters. You’ll choose a separate passphrase for your vault after signup.',
@@ -149,7 +168,9 @@ class _AccountGateState extends State<AccountGate> {
           child: const Text('Register Passkey'),
         ),
         CupertinoButton(
-          onPressed: _busy ? null : () => _chooseSignIn(invite: true, username: true),
+          onPressed: _busy
+              ? null
+              : () => _chooseSignIn(invite: true, username: true),
           child: const Text('Register with username'),
         ),
       ],
@@ -494,6 +515,15 @@ class _SettingsState extends State<Settings> {
                     ),
                   ),
                   VaultRow(
+                    title: 'Share Invite Link',
+                    subtitle: 'Invite someone to create a Kagaz account',
+                    onTap: () => Navigator.of(context).push(
+                      CupertinoPageRoute<void>(
+                        builder: (_) => _InvitePage(driver),
+                      ),
+                    ),
+                  ),
+                  VaultRow(
                     title: 'Manage Passkeys',
                     onTap: () => Navigator.of(context).push(
                       CupertinoPageRoute<void>(
@@ -532,10 +562,112 @@ class _SettingsState extends State<Settings> {
   );
 }
 
-Future<String?> _promptAccountPassword(BuildContext context) => showCupertinoDialog<String>(
-  context: context,
-  builder: (_) => const _AccountPasswordDialog(),
-);
+class _InvitePage extends StatefulWidget {
+  const _InvitePage(this.driver);
+
+  final VaultDriver driver;
+
+  @override
+  State<_InvitePage> createState() => _InvitePageState();
+}
+
+class _InvitePageState extends State<_InvitePage> {
+  Uri? _link;
+  String? _error, _status;
+  bool _busy = false;
+
+  Future<void> _run(Future<void> Function() action) async {
+    setState(() {
+      _busy = true;
+      _error = _status = null;
+    });
+    try {
+      await action();
+    } on VaultException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } on Exception {
+      if (mounted)
+        setState(
+          () => _error = 'The invite link could not be shared or copied.',
+        );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final link = _link;
+    return CupertinoPageScaffold(
+      navigationBar: const CupertinoNavigationBar(
+        middle: Text('Share Invite Link'),
+      ),
+      child: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            const Text(
+              'An invite link allows one person to create a separate Kagaz account. It expires after 24 hours.',
+            ),
+            if (_error case final error?) ErrorText(error),
+            if (_status case final status?)
+              Semantics(liveRegion: true, child: Text(status)),
+            if (_busy) const CupertinoActivityIndicator(),
+            if (link == null)
+              CupertinoButton.filled(
+                onPressed: _busy
+                    ? null
+                    : () => _run(() async {
+                        final created = await widget.driver.createInvite(
+                          requestAccountPassword: () =>
+                              _promptAccountPassword(context),
+                        );
+                        if (mounted) setState(() => _link = created);
+                      }),
+                child: const Text('Create Invite Link'),
+              )
+            else ...[
+              const SizedBox(height: 16),
+              Builder(
+                builder: (context) => CupertinoButton.filled(
+                  onPressed: _busy
+                      ? null
+                      : () => _run(() async {
+                          final box = context.findRenderObject() as RenderBox;
+                          await widget.driver.shareInvite(
+                            link,
+                            origin: box.localToGlobal(Offset.zero) & box.size,
+                          );
+                        }),
+                  child: const Text('Share Link'),
+                ),
+              ),
+              CupertinoButton(
+                onPressed: _busy
+                    ? null
+                    : () => _run(() async {
+                        final confirmed =
+                            await DeviceServices.copyDocumentValue(
+                              link.toString(),
+                            );
+                        if (mounted && !confirmed)
+                          setState(() => _status = 'Invite link copied');
+                      }),
+                child: const Text('Copy Link'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+Future<String?> _promptAccountPassword(BuildContext context) =>
+    showCupertinoDialog<String>(
+      context: context,
+      builder: (_) => const _AccountPasswordDialog(),
+    );
 
 class _AccountPasswordDialog extends StatefulWidget {
   const _AccountPasswordDialog();
@@ -561,7 +693,10 @@ class _AccountPasswordDialogState extends State<_AccountPasswordDialog> {
       child: secretField(context, _password, 'Account password'),
     ),
     actions: [
-      CupertinoDialogAction(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+      CupertinoDialogAction(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
       CupertinoDialogAction(
         onPressed: () {
           if (_password.text.isNotEmpty) Navigator.pop(context, _password.text);
@@ -786,10 +921,15 @@ class _PasskeysPageState extends State<PasskeysPage> {
                 CupertinoButton(
                   onPressed: _busy
                       ? null
-                      : () => load(() => widget.driver.addPasskey(
-                        requestAccountPassword: () => _promptAccountPassword(context),
-                      )),
-                  child: Text(_keys.isEmpty ? 'Add Passkey' : 'Add Backup Passkey'),
+                      : () => load(
+                          () => widget.driver.addPasskey(
+                            requestAccountPassword: () =>
+                                _promptAccountPassword(context),
+                          ),
+                        ),
+                  child: Text(
+                    _keys.isEmpty ? 'Add Passkey' : 'Add Backup Passkey',
+                  ),
                 ),
               ],
             ),

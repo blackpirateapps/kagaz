@@ -502,6 +502,29 @@ class MobileVault extends VaultDriver {
       jsonEncode(a.toJson()) == jsonEncode(b.toJson());
 
   @override
+  Future<Uri> createInvite({
+    AccountPasswordPrompt? requestAccountPassword,
+  }) => _guard(() async {
+    final generation = _generation;
+    final repo = _open;
+    final proof = await _fresh('invite', requestAccountPassword);
+    _active(generation);
+    repo.checkOpen();
+    final result = await api.json('POST', 'auth/invites', {'proof': proof});
+    _active(generation);
+    return Uri.parse(api.origin).replace(
+      path: '/invite',
+      fragment: result['code'] as String,
+    );
+  });
+
+  @override
+  Future<void> shareInvite(Uri link, {Rect? origin}) => _guard(() async {
+    _open.checkOpen();
+    await _platform(() => device.shareInvite(link, origin));
+  });
+
+  @override
   Future<void> addPasskey({AccountPasswordPrompt? requestAccountPassword}) => _guard(() async {
     final proof = await _fresh('add-passkey', requestAccountPassword);
     await _passkey('credentials/add/start', 'credentials/add/finish', {

@@ -4,6 +4,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../vault/driver.dart';
+import '../vault/invitation.dart';
 import 'account.dart';
 import 'auto_import.dart';
 import 'design.dart';
@@ -14,10 +15,12 @@ class KagazApp extends StatefulWidget {
   const KagazApp({
     super.key,
     required this.driver,
+    this.invitationLinks,
     this.start = true,
     this.observeLifecycle = true,
   });
   final VaultDriver driver;
+  final Stream<Uri>? invitationLinks;
   final bool start, observeLifecycle;
 
   @override
@@ -28,12 +31,28 @@ class _KagazAppState extends State<KagazApp> with WidgetsBindingObserver {
   late VaultStage _stage = widget.driver.stage;
   var _navigation = GlobalKey<NavigatorState>();
   bool _obscured = false;
+  StreamSubscription<Uri>? _links;
+  String? _invite;
+  int _invitationVersion = 0;
 
   @override
   void initState() {
     super.initState();
     if (widget.observeLifecycle) WidgetsBinding.instance.addObserver(this);
     widget.driver.addListener(_changed);
+    _links = widget.invitationLinks?.listen((uri) {
+      if (_stage != VaultStage.signedOut && _stage != VaultStage.starting) {
+        return;
+      }
+      if (uri.scheme != 'kagaz') return;
+      if (invitationCode(uri.toString()) case final code?
+          when code != _invite) {
+        setState(() {
+          _invite = code;
+          _invitationVersion++;
+        });
+      }
+    }, onError: (Object _) {});
     if (widget.start) unawaited(widget.driver.start());
   }
 
@@ -42,6 +61,9 @@ class _KagazAppState extends State<KagazApp> with WidgetsBindingObserver {
     setState(() {
       if (_stage != widget.driver.stage) {
         _stage = widget.driver.stage;
+        if (_stage != VaultStage.starting && _stage != VaultStage.signedOut) {
+          _invite = null;
+        }
         _navigation = GlobalKey<NavigatorState>();
       }
     });
@@ -59,6 +81,7 @@ class _KagazAppState extends State<KagazApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    unawaited(_links?.cancel());
     widget.driver.removeListener(_changed);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -115,7 +138,12 @@ class _KagazAppState extends State<KagazApp> with WidgetsBindingObserver {
       },
       home: _stage == VaultStage.open
           ? _VaultHome(driver)
-          : AccountGate(key: ValueKey(_stage), driver: driver, stage: _stage),
+          : AccountGate(
+              key: ValueKey((_stage, _invitationVersion)),
+              driver: driver,
+              stage: _stage,
+              invite: _invite,
+            ),
     );
   }
 }

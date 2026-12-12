@@ -1,10 +1,46 @@
 import { createClient } from '@libsql/client/web';
 import type { Client } from '@libsql/client/web';
 import { authenticate, authRoute } from './auth.ts';
-import { ApiError, fail, json, missing } from './common.ts';
+import { ApiError, fail, json, missing, random } from './common.ts';
 import { importsRoute } from './imports.ts';
 import type { Env } from './common.ts';
 import { attachmentsRoute, documentsRoute, reconcile, vaultRoute } from './records.ts';
+
+function invitePage() {
+  const nonce = random();
+  // The invitation stays in the URL fragment and never reaches this handler.
+  return new Response(`<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kagaz invitation</title>
+<style nonce="${nonce}">
+:root{color-scheme:light dark;font:1.1rem system-ui}
+main{max-width:34rem;margin:12vh auto;padding:0 1rem}
+input{width:100%;max-width:30em;box-sizing:border-box;font:inherit}
+</style>
+<main>
+<h1>Kagaz invitation</h1>
+<p id="invalid">Open the full invitation link to continue.</p>
+<section id="invite" hidden>
+<p><a id="open">Open Kagaz to sign up</a></p>
+<p>If Kagaz is missing, install the app from the person who invited you. You can also paste this code into Create account with invite.</p>
+<label>Invitation code <input id="code" type="text" readonly spellcheck="false" autocomplete="off"></label>
+</section>
+</main>
+<script nonce="${nonce}">
+const code = location.hash.slice(1);
+if (/^[A-Za-z0-9_-]{43}$/.test(code)) {
+  document.getElementById('code').value = code;
+  document.getElementById('open').href = 'kagaz://invite/' + code;
+  document.getElementById('invite').hidden = false;
+  document.getElementById('invalid').hidden = true;
+}
+</script>
+</html>`, {headers: {
+    'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+    'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'`,
+  }});
+}
 
 export async function handle(request: Request, env: Env, db: Client): Promise<Response> {
   try {
@@ -20,6 +56,7 @@ export async function handle(request: Request, env: Env, db: Client): Promise<Re
       if (!env.IOS_ASSOCIATED_APP_IDS) return missing();
       return json({webcredentials: {apps: JSON.parse(env.IOS_ASSOCIATED_APP_IDS)}});
     }
+    if (request.method === 'GET' && url.pathname === '/invite') return invitePage();
     const parts = url.pathname.split('/').slice(1);
     const [version, section, id, resource, attachmentId, action] = parts;
     if (version !== 'v1' || !section || parts.length > 6 || parts.some((part) => !part)) return missing();

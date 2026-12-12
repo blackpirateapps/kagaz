@@ -215,6 +215,15 @@ class DeviceServices {
     if (Platform.isAndroid) await _platform.invokeMethod<void>('release');
   }
 
+  Future<void> shareInvite(Uri link, Rect? origin) async {
+    await SharePlus.instance.share(
+      ShareParams(
+        text: 'You’re invited to Kagaz. This link can be used once and expires in 24 hours.\n$link',
+        sharePositionOrigin: origin ?? const Rect.fromLTWH(1, 1, 1, 1),
+      ),
+    );
+  }
+
   Future<void> share(File file, Attachment attachment, Rect? origin) async {
     await SharePlus.instance.share(
       ShareParams(

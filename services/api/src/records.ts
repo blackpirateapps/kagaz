@@ -293,7 +293,8 @@ export async function reconcile(db: Client, bucket: R2Bucket, time = now()) {
     statement('DELETE FROM challenges WHERE expires_at<=?', [time]),
     statement('DELETE FROM proofs WHERE expires_at<=? OR session_hash IN (SELECT hash FROM sessions WHERE expires_at<=?)', [time, time]),
     statement('DELETE FROM sessions WHERE expires_at<=?', [time]),
-    statement('DELETE FROM rate_limits WHERE window<?', [time - 600]),
+    statement('DELETE FROM rate_limits WHERE window<?', [time - 86400]),
+    statement('DELETE FROM invites WHERE used_by IS NULL AND expires_at<=?', [time]),
   ], 'write');
   const jobs = await all(db, `SELECT job.object_key FROM storage_jobs job
     JOIN attachments a ON a.object_key=job.object_key

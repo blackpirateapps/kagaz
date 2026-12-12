@@ -17,7 +17,7 @@ export type Session = { account: string; hash: string };
 const sessionDuration = 30 * 86400;
 const challengeDuration = 300;
 const proofDuration = 180;
-const scopes = ['password', 'add-passkey', 'remove-passkey'];
+const scopes = ['password', 'add-passkey', 'remove-passkey', 'invite'];
 
 export async function authenticate(request: Request, db: Client): Promise<Session> {
   const match = request.headers.get('Authorization')?.match(/^Bearer ([A-Za-z0-9_-]{43})$/);
@@ -303,6 +303,15 @@ export async function authRoute(
     const pending = await takeChallenge(db, input, operation, session);
     await verifyAssertion(db, env, input, pending, session);
     return issueProof(db, session, scope, 'passkey');
+  }
+  if (route === 'invites') {
+    await consumeProof(db, input, session, 'invite');
+    await throttle(db, `issue-invite:${session.account}`, 5, 86400);
+    const code = random();
+    const expiresAt = now() + 86400;
+    await db.execute(statement('INSERT INTO invites(hash,expires_at) VALUES (?,?)',
+      [await hash(code), expiresAt]));
+    return json({code, expiresAt}, 201);
   }
   if (route === 'credentials/add/start') {
     await consumeProof(db, input, session, 'add-passkey');

@@ -402,7 +402,8 @@ void main() {
     await tester.pumpAndSettle();
     final fields = find.byType(CupertinoTextField);
     const accountPassword = 'Example account password only';
-    await tester.enterText(fields.at(0), ' synthetic-invite ');
+    final invite = List.filled(43, 'a').join();
+    await tester.enterText(fields.at(0), ' https://vault.test/invite#$invite ');
     await tester.enterText(fields.at(1), 'sample-user');
     await tester.enterText(fields.at(2), accountPassword);
     await tester.enterText(fields.at(3), 'typo');
@@ -415,7 +416,7 @@ void main() {
     await tester.ensureVisible(find.text('Create Account'));
     await tester.tap(find.text('Create Account'));
     await tester.pumpAndSettle();
-    expect(vault.accountCredentials, ('sample-user', accountPassword, 'synthetic-invite'));
+    expect(vault.accountCredentials, ('sample-user', accountPassword, invite));
     expect(find.text('Create Vault'), findsOneWidget);
     expect(find.text('Vault passphrase'), findsOneWidget);
   });

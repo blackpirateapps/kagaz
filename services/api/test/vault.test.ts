@@ -153,7 +153,22 @@ test('deployed Worker bundle uses passkeys, enforces isolation, and preserves ci
   const aliceInvite = invite();
   await call('/v1/auth/register/start', 'POST', undefined, {invite: aliceInvite}); // Cancelled by user.
   const alice = await signup(aliceInvite, new VirtualPasskey());
-  const bob = await signup(invite(), new VirtualPasskey());
+  const page = await dispatch('/invite', 'GET');
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get('Referrer-Policy'), 'no-referrer');
+  assert.match(await page.text(), /Open Kagaz to sign up/);
+  await call('/v1/auth/invites', 'POST', undefined, {}, 401);
+  const inviteProof = await proof(alice, 'invite');
+  const shared = await call('/v1/auth/invites', 'POST', alice.token, {proof: inviteProof}, 201);
+  assert.match(shared.code, /^[A-Za-z0-9_-]{43}$/);
+  const storedInvite = await db.execute({
+    sql: 'SELECT expires_at FROM invites WHERE hash=?',
+    args: [digest(shared.code).toString('base64url')],
+  });
+  assert.equal(storedInvite.rows[0].expires_at, shared.expiresAt);
+  await call('/v1/auth/invites', 'POST', alice.token, {proof: inviteProof}, 403);
+  const bob = await signup(shared.code, new VirtualPasskey());
+  await call('/v1/auth/register/start', 'POST', undefined, {invite: shared.code}, 403);
   assert.notEqual(alice.account, bob.account);
   await call('/v1/auth/register/start', 'POST', undefined, {invite: aliceInvite}, 403);
   const expired = invite();
