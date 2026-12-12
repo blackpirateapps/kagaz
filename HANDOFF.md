@@ -88,3 +88,8 @@ Verify copying into another app and uploading a JPEG and a PNG from the Android 
 
 - **Settings → Share Invite Link** verifies the account before creating a single-use invitation that expires in 24 hours. Each account can issue five per UTC day. The HTTPS landing page can open mobile signup with the invitation filled in, and signup accepts a pasted link or code. The Worker stores the code hash and the browser keeps the code in the URL fragment.
 - Flutter passed 36 tests. TypeScript checks and both Worker integration cases passed, including authenticated issuance, proof replay rejection and single-use redemption. Deploy the updated Worker before verifying the landing page, native link opening, and share sheet on signed devices.
+
+## Expanded document icon picker
+
+- **Icon** on New Document and **Edit → Change Icon** now show a searchable grid with 71 Lucide choices alongside the existing icons. The encrypted icon names and template reset continue to work with older records.
+- Flutter passed 36 tests, including searching and selecting a Lucide icon, restoring the template default, and round-tripping the new icon through encrypted storage. Verify the Lucide glyphs in a signed Android build.

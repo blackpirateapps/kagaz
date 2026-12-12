@@ -146,7 +146,7 @@ void main() {
         title: older.title,
         category: older.category,
         style: older.style,
-        icon: DocumentIcon.medical,
+        icon: DocumentIcon.stethoscope,
         revision: older.revision,
         fields: [
           ...older.fields,
@@ -159,7 +159,7 @@ void main() {
     expect(api.patch['details'], isNot(contains(fieldId)));
     expect(api.patch['details'], isNot(contains('अनन्या शर्मा')));
     final reopened = (await repo.load()).single;
-    expect(reopened.icon, DocumentIcon.medical);
+    expect(reopened.icon, DocumentIcon.stethoscope);
     expect(reopened.style, RecordStyle.aadhaar);
     expect(reopened.fields.first.label, 'Name');
     expect(reopened.fields.last.toJson(), {

@@ -7,6 +7,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:kagaz/ui/app.dart';
 import 'package:kagaz/ui/design.dart';
 import 'package:kagaz/vault/driver.dart';
@@ -534,17 +535,20 @@ void main() {
     await _show(tester, vault);
     await _openEditor(tester);
     await _tapText(tester, 'Change Icon');
-    await _tapText(tester, 'Photo');
+    await tester.enterText(find.byType(CupertinoSearchTextField).last, 'stetho');
+    await tester.pumpAndSettle();
+    expect(find.text('Photo'), findsNothing);
+    await _tapText(tester, 'Stethoscope');
     expect(vault.documents.first.icon, DocumentIcon.automatic);
     await _tapText(tester, 'Done');
-    expect(vault.documents.first.icon, DocumentIcon.photo);
+    expect(vault.documents.first.icon, DocumentIcon.stethoscope);
     expect(vault.documents.first.style, RecordStyle.aadhaar);
     expect(
       find
           .byWidgetPredicate(
             (widget) => widget is IconTile &&
                 widget.size == 73 &&
-                widget.icon == CupertinoIcons.photo,
+                widget.icon == LucideIcons.stethoscope,
           )
           .hitTestable(),
       findsOneWidget,

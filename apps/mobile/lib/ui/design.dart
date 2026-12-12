@@ -1,4 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../vault/models.dart';
 
@@ -342,6 +343,80 @@ Future<bool> confirm(
       DocumentIcon.certificate => (CupertinoIcons.rosette, TileTone.orange),
       DocumentIcon.briefcase => (CupertinoIcons.briefcase, TileTone.violet),
       DocumentIcon.medical => (CupertinoIcons.heart, TileTone.red),
+      DocumentIcon.archive => (LucideIcons.archive, TileTone.blue),
+      DocumentIcon.award => (LucideIcons.award, TileTone.blue),
+      DocumentIcon.badgeCheck => (LucideIcons.badgeCheck, TileTone.blue),
+      DocumentIcon.banknote => (LucideIcons.banknote, TileTone.blue),
+      DocumentIcon.scan => (LucideIcons.scan, TileTone.blue),
+      DocumentIcon.bookOpen => (LucideIcons.bookOpen, TileTone.blue),
+      DocumentIcon.bookmark => (LucideIcons.bookmark, TileTone.blue),
+      DocumentIcon.building2 => (LucideIcons.building2, TileTone.blue),
+      DocumentIcon.calendarDays => (LucideIcons.calendarDays, TileTone.blue),
+      DocumentIcon.camera => (LucideIcons.camera, TileTone.blue),
+      DocumentIcon.car => (LucideIcons.car, TileTone.blue),
+      DocumentIcon.checkSquare => (LucideIcons.checkSquare, TileTone.blue),
+      DocumentIcon.clipboardList => (LucideIcons.clipboardList, TileTone.blue),
+      DocumentIcon.clock => (LucideIcons.clock, TileTone.blue),
+      DocumentIcon.cloud => (LucideIcons.cloud, TileTone.blue),
+      DocumentIcon.code => (LucideIcons.code, TileTone.blue),
+      DocumentIcon.coins => (LucideIcons.coins, TileTone.blue),
+      DocumentIcon.contact => (LucideIcons.contact, TileTone.blue),
+      DocumentIcon.creditCard => (LucideIcons.creditCard, TileTone.blue),
+      DocumentIcon.database => (LucideIcons.database, TileTone.blue),
+      DocumentIcon.dollarSign => (LucideIcons.dollarSign, TileTone.blue),
+      DocumentIcon.fileCheck => (LucideIcons.fileCheck, TileTone.blue),
+      DocumentIcon.fileKey => (LucideIcons.fileKey, TileTone.blue),
+      DocumentIcon.fileLock => (LucideIcons.fileLock, TileTone.blue),
+      DocumentIcon.fileSpreadsheet => (
+        LucideIcons.fileSpreadsheet,
+        TileTone.blue,
+      ),
+      DocumentIcon.files => (LucideIcons.files, TileTone.blue),
+      DocumentIcon.fingerprint => (LucideIcons.fingerprint, TileTone.blue),
+      DocumentIcon.flag => (LucideIcons.flag, TileTone.blue),
+      DocumentIcon.folder => (LucideIcons.folder, TileTone.blue),
+      DocumentIcon.gift => (LucideIcons.gift, TileTone.blue),
+      DocumentIcon.globe => (LucideIcons.globe, TileTone.blue),
+      DocumentIcon.graduationCap => (LucideIcons.graduationCap, TileTone.blue),
+      DocumentIcon.hammer => (LucideIcons.hammer, TileTone.blue),
+      DocumentIcon.headphones => (LucideIcons.headphones, TileTone.blue),
+      DocumentIcon.home => (LucideIcons.home, TileTone.blue),
+      DocumentIcon.key => (LucideIcons.key, TileTone.blue),
+      DocumentIcon.landmark => (LucideIcons.landmark, TileTone.blue),
+      DocumentIcon.laptop => (LucideIcons.laptop, TileTone.blue),
+      DocumentIcon.library => (LucideIcons.library, TileTone.blue),
+      DocumentIcon.lock => (LucideIcons.lock, TileTone.blue),
+      DocumentIcon.mail => (LucideIcons.mail, TileTone.blue),
+      DocumentIcon.map => (LucideIcons.map, TileTone.blue),
+      DocumentIcon.mapPin => (LucideIcons.mapPin, TileTone.blue),
+      DocumentIcon.mic => (LucideIcons.mic, TileTone.blue),
+      DocumentIcon.music => (LucideIcons.music, TileTone.blue),
+      DocumentIcon.package => (LucideIcons.package, TileTone.blue),
+      DocumentIcon.paperclip => (LucideIcons.paperclip, TileTone.blue),
+      DocumentIcon.penTool => (LucideIcons.penTool, TileTone.blue),
+      DocumentIcon.phone => (LucideIcons.phone, TileTone.blue),
+      DocumentIcon.pill => (LucideIcons.pill, TileTone.blue),
+      DocumentIcon.plane => (LucideIcons.plane, TileTone.blue),
+      DocumentIcon.printer => (LucideIcons.printer, TileTone.blue),
+      DocumentIcon.qrCode => (LucideIcons.qrCode, TileTone.blue),
+      DocumentIcon.receipt => (LucideIcons.receipt, TileTone.blue),
+      DocumentIcon.scale => (LucideIcons.scale, TileTone.blue),
+      DocumentIcon.shieldCheck => (LucideIcons.shieldCheck, TileTone.blue),
+      DocumentIcon.shoppingBag => (LucideIcons.shoppingBag, TileTone.blue),
+      DocumentIcon.smartphone => (LucideIcons.smartphone, TileTone.blue),
+      DocumentIcon.stamp => (LucideIcons.stamp, TileTone.blue),
+      DocumentIcon.star => (LucideIcons.star, TileTone.blue),
+      DocumentIcon.stethoscope => (LucideIcons.stethoscope, TileTone.blue),
+      DocumentIcon.sun => (LucideIcons.sun, TileTone.blue),
+      DocumentIcon.ticket => (LucideIcons.ticket, TileTone.blue),
+      DocumentIcon.train => (LucideIcons.train, TileTone.blue),
+      DocumentIcon.truck => (LucideIcons.truck, TileTone.blue),
+      DocumentIcon.umbrella => (LucideIcons.umbrella, TileTone.blue),
+      DocumentIcon.upload => (LucideIcons.upload, TileTone.blue),
+      DocumentIcon.user => (LucideIcons.user, TileTone.blue),
+      DocumentIcon.users => (LucideIcons.users, TileTone.blue),
+      DocumentIcon.wallet => (LucideIcons.wallet, TileTone.blue),
+      DocumentIcon.wrench => (LucideIcons.wrench, TileTone.blue),
     };
 
 (IconData, TileTone) _templateIcon(RecordStyle style) => switch (style) {
@@ -358,37 +433,127 @@ Future<DocumentIcon?> chooseDocumentIcon(
   DocumentIcon selected,
 ) => showCupertinoModalPopup<DocumentIcon>(
   context: context,
-  builder: (context) => VaultSheet(
-    title: 'Document Icon',
-    heightFactor: .68,
-    action: const SizedBox.shrink(),
-    body: Group(
-      indent: 65,
-      children: [
-        for (final option in DocumentIcon.values)
-          Semantics(
-            selected: option == selected,
-            child: VaultRow(
-              title: option.label,
-              leading: IconTile(
-                recordIcon(style, option).$1,
-                recordIcon(style, option).$2,
-                size: 38,
-              ),
-              trailing: option == selected
-                  ? Icon(
-                      CupertinoIcons.check_mark,
-                      color: Palette(context).blue,
-                    )
-                  : const SizedBox.shrink(),
-              padding: 6,
-              onTap: () => Navigator.pop(context, option),
-            ),
-          ),
-      ],
-    ),
-  ),
+  builder: (_) => _DocumentIconPicker(style, selected),
 );
+
+class _DocumentIconPicker extends StatefulWidget {
+  const _DocumentIconPicker(this.style, this.selected);
+
+  final RecordStyle style;
+  final DocumentIcon selected;
+
+  @override
+  State<_DocumentIconPicker> createState() => _DocumentIconPickerState();
+}
+
+class _DocumentIconPickerState extends State<_DocumentIconPicker> {
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context);
+    final options = DocumentIcon.values.where(
+      (icon) =>
+          icon != DocumentIcon.automatic &&
+          icon.label.toLowerCase().contains(_query),
+    );
+    final (defaultIcon, defaultTone) = recordIcon(
+      widget.style,
+      DocumentIcon.automatic,
+    );
+    return VaultSheet(
+      title: 'Document Icon',
+      heightFactor: .76,
+      action: const SizedBox.shrink(),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Group(
+            children: [
+              Semantics(
+                selected: widget.selected == DocumentIcon.automatic,
+                child: VaultRow(
+                  title: DocumentIcon.automatic.label,
+                  leading: IconTile(defaultIcon, defaultTone, size: 38),
+                  trailing: widget.selected == DocumentIcon.automatic
+                      ? Icon(CupertinoIcons.check_mark, color: p.blue)
+                      : const SizedBox.shrink(),
+                  onTap: () => Navigator.pop(context, DocumentIcon.automatic),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          CupertinoSearchTextField(
+            placeholder: 'Search icons',
+            onChanged: (text) =>
+                setState(() => _query = text.trim().toLowerCase()),
+          ),
+          const SizedBox(height: 12),
+          if (options.isEmpty)
+            const Notice(
+              'No matching icons',
+              'Try a different search.',
+              icon: CupertinoIcons.search,
+            )
+          else
+            LayoutBuilder(
+              builder: (context, constraints) {
+                const gap = 6.0;
+                final scaled = MediaQuery.textScalerOf(context).scale(15);
+                final columns =
+                    (constraints.maxWidth / (scaled > 21 ? 128 : 84))
+                        .floor()
+                        .clamp(1, 6);
+                final width =
+                    (constraints.maxWidth - gap * (columns - 1)) / columns;
+                return Wrap(
+                  spacing: gap,
+                  runSpacing: gap,
+                  children: [
+                    for (final option in options)
+                      SizedBox(
+                        width: width,
+                        child: Semantics(
+                          selected: option == widget.selected,
+                          child: CupertinoButton(
+                            padding: const EdgeInsets.all(6),
+                            color: option == widget.selected
+                                ? p.blueTint
+                                : p.input,
+                            borderRadius: BorderRadius.circular(10),
+                            onPressed: () => Navigator.pop(context, option),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  recordIcon(widget.style, option).$1,
+                                  color: p.blue,
+                                  size: 23,
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  option.label,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: p.label,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+        ],
+      ),
+    );
+  }
+}
 
 class VaultSheet extends StatelessWidget {
   const VaultSheet({
