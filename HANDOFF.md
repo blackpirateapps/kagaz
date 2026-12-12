@@ -98,3 +98,9 @@ Verify copying into another app and uploading a JPEG and a PNG from the Android 
 
 - The Vault list has **Sort** and **Filter** controls alongside search. Sort by title in either direction, category, or attachment count. Filter by category, tag, and attachment presence. Filters combine with search and leave the Inbox entry accessible.
 - All 37 Flutter tests passed. Coverage includes reverse title order, combined search and attachment filtering, category filtering with one matching record, and scrolling to a sorted document on a narrow display.
+
+## Recovery key copy and rotation
+
+- **Copy Recovery Key** is available during vault setup and in **Settings → Recovery Key** when generating a replacement. Save and acknowledge the new key before activating it with a fresh account verification. Earlier keys cannot be reconstructed from their recovery envelopes.
+- Rotation replaces the encrypted recovery envelope using a compare-and-swap check. The password envelope, vault key, encrypted documents, and attachments keep their existing values. Retrying a confirmed replacement is safe.
+- All 38 Flutter tests and both Worker integration cases passed. Coverage includes clipboard copy before activation, cross-account proof rejection, and concurrent rotations. Verify account reauthentication and recovery with a rotated key on a signed device after deploying the Worker.

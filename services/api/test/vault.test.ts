@@ -309,6 +309,18 @@ test('deployed Worker bundle uses passkeys, enforces isolation, and preserves ci
   assert.deepEqual(await snapshot(), oldSnapshot);
   assert.equal((await call('/v1/vault', 'GET', alice.token)).recovery, initial.recovery);
 
+  const recovery = opaque(72);
+  const rotation = {expectedRecovery: initial.recovery, recovery};
+  const rotationProof = await proof(alice, 'recovery');
+  await call('/v1/vault/recovery', 'PUT', bob.token, {...rotation, proof: rotationProof}, 403);
+  const recovered = await call('/v1/vault/recovery', 'PUT', alice.token, {...rotation, proof: rotationProof});
+  assert.deepEqual(recovered, {password: next, recovery, revision: 2});
+  await call('/v1/vault/recovery', 'PUT', alice.token, {
+    ...rotation, recovery: opaque(72), proof: await proof(alice, 'recovery'),
+  }, 409);
+  assert.equal((await call('/v1/vault', 'GET', cleanSession.token)).recovery, recovery);
+  assert.deepEqual(await snapshot(), oldSnapshot);
+
   const last = await proof(bob, 'remove-passkey');
   const no = await call('/v1/auth/credentials/remove', 'POST', bob.token, {proof: last, id: bob.passkey.id.toString('base64url')}, 409);
   assert.equal(no.error.code, 'last_passkey');

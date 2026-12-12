@@ -98,6 +98,12 @@ abstract class VaultDriver extends ChangeNotifier {
     String? recovery,
     AccountPasswordPrompt? requestAccountPassword,
   });
+  Future<String> prepareRecoveryRotation() async =>
+      throw const VaultException('Recovery key rotation is unavailable.');
+  Future<void> confirmRecoveryRotation({
+    AccountPasswordPrompt? requestAccountPassword,
+  }) async => throw const VaultException('Recovery key rotation is unavailable.');
+  void discardRecoveryRotation() {}
   Future<Uri> createInvite({
     AccountPasswordPrompt? requestAccountPassword,
   }) async => throw const VaultException('Invitations are unavailable.');

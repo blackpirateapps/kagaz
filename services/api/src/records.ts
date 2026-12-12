@@ -30,6 +30,19 @@ export async function vaultRoute(request: Request, db: Client, session: Session,
     if (row.password !== password || row.recovery !== recovery) return fail(409, 'already_initialized');
     return json(envelope(row));
   }
+  if (request.method === 'PUT' && action === 'recovery') {
+    const data = await body(request);
+    const expected = cipher(data.expectedRecovery, 96);
+    const replacement = cipher(data.recovery, 96);
+    await consumeProof(db, data, session, 'recovery');
+    const row = await first(db, `UPDATE envelopes SET recovery=?
+      WHERE account_id=? AND recovery=? RETURNING *`, [replacement, session.account, expected]);
+    if (row) return json(envelope(row));
+    const latest = await first(db, 'SELECT * FROM envelopes WHERE account_id=?', [session.account]);
+    if (!latest) return missing();
+    if (latest.recovery === replacement) return json(envelope(latest));
+    return fail(409, 'revision_conflict');
+  }
   if (request.method === 'PUT' && action === 'password') {
     const data = await body(request);
     const expected = number(data.expectedRevision, 1, maxRevision - 1);

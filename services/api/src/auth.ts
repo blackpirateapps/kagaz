@@ -17,7 +17,7 @@ export type Session = { account: string; hash: string };
 const sessionDuration = 30 * 86400;
 const challengeDuration = 300;
 const proofDuration = 180;
-const scopes = ['password', 'add-passkey', 'remove-passkey', 'invite'];
+const scopes = ['password', 'add-passkey', 'remove-passkey', 'invite', 'recovery'];
 
 export async function authenticate(request: Request, db: Client): Promise<Session> {
   const match = request.headers.get('Authorization')?.match(/^Bearer ([A-Za-z0-9_-]{43})$/);

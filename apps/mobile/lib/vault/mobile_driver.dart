@@ -31,6 +31,7 @@ class MobileVault extends VaultDriver {
   String? _account;
   VaultRepository? _repository;
   (PasswordEnvelope, String)? _pendingSetup;
+  ({String expected, String replacement})? _recoveryRotation;
   VaultStage _stage = VaultStage.starting;
   Appearance _appearance = Appearance.system;
   List<VaultDocument> _documents = [];
@@ -502,6 +503,67 @@ class MobileVault extends VaultDriver {
       jsonEncode(a.toJson()) == jsonEncode(b.toJson());
 
   @override
+  Future<String> prepareRecoveryRotation() => _guard(() async {
+    final generation = _generation;
+    final repo = _open;
+    final (_, expected) = await _getEnvelope();
+    _active(generation);
+    repo.checkOpen();
+    final key = crypto.key();
+    try {
+      final replacement = crypto.wrap(key, repo.vaultKey, _context.aad('recovery-key'));
+      _recoveryRotation = (expected: expected, replacement: replacement);
+      return crypto.recoveryCode(key);
+    } finally {
+      key.dispose();
+    }
+  });
+
+  @override
+  Future<void> confirmRecoveryRotation({
+    AccountPasswordPrompt? requestAccountPassword,
+  }) => _guard(() async {
+    final generation = _generation;
+    final repo = _open;
+    final pending = _recoveryRotation;
+    if (pending == null) {
+      throw const VaultException('Generate a recovery key first.');
+    }
+    final proof = await _fresh('recovery', requestAccountPassword);
+    _active(generation);
+    if (_recoveryRotation != pending) {
+      throw const VaultException('Generate a recovery key first.');
+    }
+    repo.checkOpen();
+    try {
+      final result = await api.json('PUT', 'vault/recovery', {
+        'expectedRecovery': pending.expected,
+        'recovery': pending.replacement,
+        'proof': proof,
+      });
+      if (result['recovery'] != pending.replacement) {
+        throw const VaultException('The vault service did not confirm the new recovery key.');
+      }
+    } on VaultException catch (error) {
+      if (error.code == 'revision_conflict') {
+        discardRecoveryRotation();
+        throw const VaultException(
+          'Another device changed the recovery key. Generate a new replacement.',
+          code: 'revision_conflict',
+        );
+      }
+      if (error.code != 'network' && error.code != 'service_unavailable') rethrow;
+      final (_, latest) = await _getEnvelope();
+      if (latest != pending.replacement) rethrow;
+    }
+    _active(generation);
+    discardRecoveryRotation();
+  });
+
+  @override
+  void discardRecoveryRotation() => _recoveryRotation = null;
+
+  @override
   Future<Uri> createInvite({
     AccountPasswordPrompt? requestAccountPassword,
   }) => _guard(() async {
@@ -610,6 +672,7 @@ class MobileVault extends VaultDriver {
     PaintingBinding.instance.imageCache.clearLiveImages();
     _setupUnlock?.dispose();
     _setupUnlock = null;
+    discardRecoveryRotation();
     final resetSetup = _stage == VaultStage.setup && _pendingSetup != null;
     _pendingSetup = null;
     _documents = [];

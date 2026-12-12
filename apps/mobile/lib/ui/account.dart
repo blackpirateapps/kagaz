@@ -306,29 +306,13 @@ class _AccountGateState extends State<AccountGate> {
                 ),
               ],
               if (setup && _recovery != null) ...[
-                Group(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Text(
-                        _recovery!,
-                        style: const TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 17,
-                          height: 1.5,
-                        ),
-                      ),
-                    ),
-                    VaultRow(
-                      title: 'I saved my recovery key',
-                      trailing: CupertinoSwitch(
-                        value: _saved,
-                        onChanged: _busy
-                            ? null
-                            : (value) => setState(() => _saved = value),
-                      ),
-                    ),
-                  ],
+                _RecoveryKeyCard(
+                  keyText: _recovery!,
+                  saved: _saved,
+                  copyEnabled: !_busy,
+                  onSaved: _busy
+                      ? null
+                      : (value) => setState(() => _saved = value),
                 ),
                 const SizedBox(height: 12),
                 CupertinoButton.filled(
@@ -497,6 +481,15 @@ class _SettingsState extends State<Settings> {
                     ),
                   ),
                   VaultRow(
+                    title: 'Recovery Key',
+                    subtitle: 'Generate a replacement recovery key',
+                    onTap: () => Navigator.of(context).push(
+                      CupertinoPageRoute<void>(
+                        builder: (_) => _RecoveryKeyPage(driver),
+                      ),
+                    ),
+                  ),
+                  VaultRow(
                     title: 'Recovery Guidance',
                     onTap: () => showCupertinoDialog<void>(
                       context: context,
@@ -559,6 +552,176 @@ class _SettingsState extends State<Settings> {
         ),
       );
     },
+  );
+}
+
+class _RecoveryKeyCard extends StatefulWidget {
+  const _RecoveryKeyCard({
+    required this.keyText,
+    required this.saved,
+    this.onSaved,
+    this.copyEnabled = true,
+  });
+
+  final String keyText;
+  final bool saved;
+  final ValueChanged<bool>? onSaved;
+  final bool copyEnabled;
+
+  @override
+  State<_RecoveryKeyCard> createState() => _RecoveryKeyCardState();
+}
+
+class _RecoveryKeyCardState extends State<_RecoveryKeyCard> {
+  String? _copyStatus;
+
+  Future<void> _copy() async {
+    String? status;
+    try {
+      if (!await DeviceServices.copyDocumentValue(widget.keyText)) {
+        status = 'Recovery key copied';
+      }
+    } on Exception {
+      status = 'Could not copy the recovery key';
+    }
+    if (mounted) setState(() => _copyStatus = status);
+  }
+
+  @override
+  Widget build(BuildContext context) => Group(
+    children: [
+      Padding(
+        padding: const EdgeInsets.all(16),
+        child: Text(
+          widget.keyText,
+          style: const TextStyle(
+            fontFamily: 'monospace',
+            fontSize: 17,
+            height: 1.5,
+          ),
+        ),
+      ),
+      CupertinoButton(
+        onPressed: widget.copyEnabled ? _copy : null,
+        child: const Text('Copy Recovery Key'),
+      ),
+      if (_copyStatus case final status?)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Semantics(liveRegion: true, child: Text(status)),
+        ),
+      VaultRow(
+        title: 'I saved my recovery key',
+        trailing: CupertinoSwitch(
+          value: widget.saved,
+          onChanged: widget.onSaved,
+        ),
+      ),
+    ],
+  );
+}
+
+class _RecoveryKeyPage extends StatefulWidget {
+  const _RecoveryKeyPage(this.driver);
+
+  final VaultDriver driver;
+
+  @override
+  State<_RecoveryKeyPage> createState() => _RecoveryKeyPageState();
+}
+
+class _RecoveryKeyPageState extends State<_RecoveryKeyPage> {
+  String? _key, _error;
+  bool _busy = false, _saved = false, _activated = false;
+
+  @override
+  void dispose() {
+    widget.driver.discardRecoveryRotation();
+    super.dispose();
+  }
+
+  Future<void> _run(Future<void> Function() action) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await action();
+    } on VaultException catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = error.message;
+          if (error.code == 'revision_conflict') {
+            _key = null;
+            _saved = false;
+          }
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_busy,
+    child: CupertinoPageScaffold(
+      navigationBar: const CupertinoNavigationBar(middle: Text('Recovery Key')),
+      child: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Text(
+              _activated
+                  ? 'Your new recovery key is active. Keep it somewhere safe.'
+                  : 'If you lost your recovery key, generate a new one while the vault is unlocked. Save the new key before activating it. Activation replaces the previous key.',
+            ),
+            const SizedBox(height: 16),
+            if (_error case final error?) ErrorText(error),
+            if (_busy) const CupertinoActivityIndicator(),
+            if (_key case final key?)
+              _RecoveryKeyCard(
+                keyText: key,
+                saved: _saved,
+                copyEnabled: !_busy,
+                onSaved: _busy || _activated
+                    ? null
+                    : (value) => setState(() => _saved = value),
+              ),
+            const SizedBox(height: 12),
+            if (_activated)
+              CupertinoButton.filled(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Done'),
+              )
+            else if (_key == null)
+              CupertinoButton.filled(
+                onPressed: _busy
+                    ? null
+                    : () => _run(() async {
+                        final key = await widget.driver
+                            .prepareRecoveryRotation();
+                        if (mounted) setState(() => _key = key);
+                      }),
+                child: const Text('Generate Recovery Key'),
+              )
+            else
+              CupertinoButton.filled(
+                onPressed: !_saved || _busy
+                    ? null
+                    : () => _run(() async {
+                        await widget.driver.confirmRecoveryRotation(
+                          requestAccountPassword: () =>
+                              _promptAccountPassword(context),
+                        );
+                        if (mounted) setState(() => _activated = true);
+                      }),
+                child: const Text('Activate New Key'),
+              ),
+          ],
+        ),
+      ),
+    ),
   );
 }
 

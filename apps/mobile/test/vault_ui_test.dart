@@ -213,6 +213,21 @@ class _SyntheticVault extends VaultDriver {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _RecoveryVault extends _SyntheticVault {
+  static const replacement = 'KG1-SYNTHETIC-RECOVERY-KEY';
+  int activations = 0;
+
+  @override
+  Future<String> prepareRecoveryRotation() async => replacement;
+
+  @override
+  Future<void> confirmRecoveryRotation({
+    AccountPasswordPrompt? requestAccountPassword,
+  }) async {
+    activations++;
+  }
+}
+
 class _ImportVault extends _SyntheticVault {
   _ImportVault({this.supportsAutoImport = true, bool populated = true}) {
     if (populated) {
@@ -515,6 +530,33 @@ void main() {
     await tester.enterText(find.byType(CupertinoSearchTextField), 'aadhaar');
     await tester.pumpAndSettle();
     expect(find.text('No matching documents'), findsOneWidget);
+  });
+
+  testWidgets('recovery key can be copied before confirming activation', (tester) async {
+    final vault = _RecoveryVault();
+    final copied = <String>[];
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await _show(tester, vault);
+    await _tapText(tester, 'Settings');
+    await tester.ensureVisible(find.text('Recovery Key'));
+    await tester.pumpAndSettle();
+    await _tapText(tester, 'Recovery Key');
+    await _tapText(tester, 'Generate Recovery Key');
+    await _tapText(tester, 'Copy Recovery Key');
+    expect(copied, [_RecoveryVault.replacement]);
+    expect(vault.activations, 0);
+    await tester.tap(find.byType(CupertinoSwitch));
+    await tester.pumpAndSettle();
+    await _tapText(tester, 'Activate New Key');
+    expect(vault.activations, 1);
+    expect(find.text('Your new recovery key is active. Keep it somewhere safe.'), findsOneWidget);
   });
 
   testWidgets('tapping visible detail values copies their exact text', (
