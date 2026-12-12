@@ -34,6 +34,13 @@ class DeviceServices {
       accessControlFlags: [AccessControlFlag.biometryCurrentSet],
     ),
   );
+  final _screenLockStorage = const FlutterSecureStorage(
+    iOptions: IOSOptions(
+      accountName: 'kagaz.screen-lock',
+      accessibility: KeychainAccessibility.passcode,
+      accessControlFlags: [AccessControlFlag.devicePasscode],
+    ),
+  );
   late final _preferences = SharedPreferencesAsync();
   late final _passkeys = PasskeyAuthenticator();
 
@@ -75,6 +82,45 @@ class DeviceServices {
       await _preferences.getBool('biometric.$account') ?? false;
   Future<void> setCacheEnabled(String account, bool enabled) =>
       _preferences.setBool('biometric.$account', enabled);
+  Future<bool> screenLockAvailable() async {
+    try {
+      if (Platform.isAndroid) {
+        return await _platform.invokeMethod<bool>('screenLockAvailable') ?? false;
+      }
+      return Platform.isIOS && await LocalAuthentication().isDeviceSupported();
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<bool> screenLockEnabled(String account) async =>
+      (Platform.isAndroid || Platform.isIOS) &&
+      (await _preferences.getBool('screenLock.$account') ?? false);
+
+  Future<void> setScreenLockEnabled(String account, bool enabled) =>
+      _preferences.setBool('screenLock.$account', enabled);
+
+  Future<Uint8List?> screenLockKey(String account) async {
+    if (Platform.isAndroid) {
+      return _platform.invokeMethod<Uint8List>('readScreenLockKey', {'account': account});
+    }
+    final value = await _screenLockStorage.read(key: account);
+    return value == null ? null : decodeBytes(value);
+  }
+
+  Future<void> setScreenLockKey(String account, Uint8List? key) async {
+    if (Platform.isAndroid) {
+      await _platform.invokeMethod<void>(
+        key == null ? 'deleteScreenLockKey' : 'writeScreenLockKey',
+        {'account': account, 'key': ?key},
+      );
+    } else if (key == null) {
+      await _screenLockStorage.delete(key: account);
+    } else {
+      await _screenLockStorage.write(key: account, value: encodeBytes(key));
+    }
+  }
+
   Future<Appearance> appearance() async {
     final setting = await _preferences.getString('appearance');
     return Appearance.values.where((a) => a.name == setting).firstOrNull ??

@@ -82,6 +82,8 @@ abstract class VaultDriver extends ChangeNotifier {
   Appearance get appearance;
   bool get biometricEnabled;
   bool get biometricsAvailable;
+  bool get screenLockAvailable => false;
+  bool get screenLockEnabled => false;
 
   Future<void> start();
   Future<void> setAppearance(Appearance value);
@@ -96,6 +98,10 @@ abstract class VaultDriver extends ChangeNotifier {
   Future<void> unlock(String password);
   Future<void> unlockBiometric();
   Future<void> setBiometric(bool enabled);
+  Future<void> unlockScreenLock() async =>
+      throw const VaultException('Device screen lock is unavailable.');
+  Future<void> setScreenLock(bool enabled) async =>
+      throw const VaultException('Device screen lock is unavailable.');
   Future<void> replacePassword(
     String newPassword, {
     String? oldPassword,

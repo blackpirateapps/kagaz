@@ -126,6 +126,31 @@ class _CacheDevice extends DeviceServices {
   Future<void> releaseSelection() async {}
 }
 
+class _ScreenLockDevice extends _CacheDevice {
+  _ScreenLockDevice(super.directory);
+  bool enabled = false;
+  bool dismissAuthentication = false;
+  Uint8List? key;
+
+  @override
+  Future<bool> screenLockAvailable() async => true;
+  @override
+  Future<bool> screenLockEnabled(String account) async => enabled;
+  @override
+  Future<void> setScreenLockEnabled(String account, bool value) async {
+    enabled = value;
+  }
+  @override
+  Future<void> setScreenLockKey(String account, Uint8List? value) async {
+    key = value == null ? null : Uint8List.fromList(value);
+  }
+  @override
+  Future<Uint8List?> screenLockKey(String account) async {
+    if (dismissAuthentication) throw const FormatException('Cancelled');
+    return key == null ? null : Uint8List.fromList(key!);
+  }
+}
+
 Future<void> _waitForLists(MobileVault driver) async {
   if (!driver.loading && !driver.inboxLoading) return;
   final done = Completer<void>();
@@ -191,6 +216,50 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late VaultCrypto crypto;
   setUpAll(() async => crypto = VaultCrypto(await SodiumSumoInit.init()));
+
+  test('device screen lock works without biometrics and clears on sign-out', () async {
+    final directory = await Directory.systemTemp.createTemp('kagaz-screen-lock');
+    addTearDown(() => directory.delete(recursive: true));
+    final device = _ScreenLockDevice(directory);
+    final account = crypto.id(32);
+    final key = crypto.key();
+    addTearDown(key.dispose);
+    const passphrase = 'Synthetic screen lock passphrase';
+    final password = await crypto.passwordEnvelope(passphrase, key, CryptoContext(account), 1);
+    final api = _CacheApi({
+      'account': account,
+      'initialized': true,
+      'password': password.toJson(),
+      'recovery': 'fixture-ciphertext',
+      'revision': 1,
+    });
+    final vault = MobileVault(api, device, crypto);
+    await vault.start();
+    expect(vault.biometricsAvailable, isFalse);
+    expect(vault.screenLockAvailable, isTrue);
+    expect(vault.screenLockEnabled, isFalse);
+    await vault.unlock(passphrase);
+    await _waitForLists(vault);
+    await vault.setScreenLock(true);
+    expect(vault.screenLockEnabled, isTrue);
+    vault.dispose();
+
+    final restarted = MobileVault(api, device, crypto);
+    addTearDown(restarted.dispose);
+    await restarted.start();
+    api.offline = true;
+    device.dismissAuthentication = true;
+    await expectLater(restarted.unlockScreenLock(), throwsA(isA<VaultException>()));
+    expect(restarted.stage, VaultStage.locked);
+    device.dismissAuthentication = false;
+    await restarted.unlockScreenLock();
+    expect(restarted.stage, VaultStage.open);
+    await _waitForLists(restarted);
+    api.offline = false;
+    await restarted.signOut();
+    expect(device.enabled, isFalse);
+    expect(device.key, isNull);
+  });
 
   test(
     'document metadata is cached across lock and offline cold start',

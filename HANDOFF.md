@@ -133,3 +133,9 @@ Verify copying into another app and uploading a JPEG and a PNG from the Android 
 - Details and Inbox generate thumbnails on-device for visible image rows and the first page of visible PDFs. Scroll or reopen either screen to read previously generated thumbnails offline. Unsupported or unreadable files keep their file icon.
 - Thumbnail generation authenticates the entire attachment before rendering it in memory. The bounded disk cache uses authenticated encryption with the vault key and binds each entry to its account, service, document or Inbox, and file. Sign-out clears the cache, and deleting files clears their entries.
 - Flutter 3.50.3 passed the three cache tests, including offline restoration for both Details and Inbox, a tampered entry, and the visibility gate. The section widget test also passed. PDF rendering and on-device cache behavior still require signed-device verification.
+
+## Device screen lock
+
+- After unlocking with the vault passphrase, enable **Settings → Device Screen Lock**. The lock screen then offers **Unlock with device screen lock** independently of biometric enrollment. Android accepts its configured PIN, pattern, or password. iOS uses the device passcode.
+- Android requires system credential confirmation and wraps the vault key with an authenticated Android Keystore key. iOS stores the key in a device-only, passcode-protected Keychain item. The option can unlock offline and is cleared on sign-out. [Android Keystore](https://developer.android.com/reference/android/security/keystore/KeyGenParameterSpec.Builder.html), [Apple Local Authentication](https://developer.apple.com/documentation/localauthentication/lapolicy/deviceownerauthentication)
+- All four Flutter cache and unlock tests passed. Coverage includes enrollment without biometrics, cancellation, offline unlock after restart, and sign-out cleanup. Native prompts still need testing on Android 9–10, Android 11 or later, and iOS.

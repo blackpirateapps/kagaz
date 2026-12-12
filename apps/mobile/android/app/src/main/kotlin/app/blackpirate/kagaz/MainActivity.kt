@@ -22,6 +22,7 @@ class MainActivity : FlutterFragmentActivity() {
     private val io = Executors.newSingleThreadExecutor()
     private var importChannel: ImportChannel? = null
     private var picker: MethodChannel.Result? = null
+    private val screenLock = DeviceScreenLock(this)
     private var selection: Pair<String, Uri>? = null
     private var reader: InputStream? = null
 
@@ -37,6 +38,7 @@ class MainActivity : FlutterFragmentActivity() {
         ).also { it.register() }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.blackpirate.kagaz/device")
             .setMethodCallHandler { call, result ->
+                if (screenLock.handle(call, result)) return@setMethodCallHandler
                 if (call.method == "pick") {
                     pick(result)
                     return@setMethodCallHandler
@@ -126,6 +128,7 @@ class MainActivity : FlutterFragmentActivity() {
     @Deprecated("Flutter plugins and the system picker deliver results through this callback.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (screenLock.activityResult(requestCode, resultCode)) return
         if (importChannel?.activityResult(requestCode, resultCode, data) == true) return
         if (requestCode != PICK_FILE) return
         val result = picker ?: return
@@ -194,6 +197,7 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onDestroy() {
+        screenLock.close()
         importChannel?.close()
         io.execute { runCatching { closeReader() }; selection = null }
         io.shutdown()

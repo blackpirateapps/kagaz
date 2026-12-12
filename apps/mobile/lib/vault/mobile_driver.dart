@@ -45,6 +45,8 @@ class MobileVault extends VaultDriver {
       _available = false,
       _background = false;
   bool _revoking = false, _resumingTransfers = false;
+  bool _screenLockAvailable = false, _screenLockEnabled = false;
+  bool _disposed = false;
   VaultRepository? _resumedTransfersFor;
   int _generation = 0, _external = 0;
   Timer? _backgroundTimer, _shareTimer;
@@ -89,6 +91,10 @@ class MobileVault extends VaultDriver {
   bool get biometricEnabled => _biometric;
   @override
   bool get biometricsAvailable => _available;
+  @override
+  bool get screenLockAvailable => _screenLockAvailable;
+  @override
+  bool get screenLockEnabled => _screenLockEnabled;
 
   String get _owner =>
       _account ??
@@ -137,6 +143,15 @@ class MobileVault extends VaultDriver {
       unawaited(_activateAutoImport());
     }
     if (_stage == VaultStage.open) unawaited(refreshInbox());
+    unawaited(_refreshScreenLockAvailability());
+  }
+
+  Future<void> _refreshScreenLockAvailability() async {
+    final available = await device.screenLockAvailable();
+    if (!_disposed && _screenLockAvailable != available) {
+      _screenLockAvailable = available;
+      notifyListeners();
+    }
   }
 
   @override
@@ -160,6 +175,7 @@ class MobileVault extends VaultDriver {
       await previews.delete(recursive: true);
       await device.clearShares();
       _available = await device.biometricsAvailable();
+      _screenLockAvailable = await device.screenLockAvailable();
       final stored = await device.session();
       if (stored == null) {
         _stage = VaultStage.signedOut;
@@ -260,6 +276,7 @@ class MobileVault extends VaultDriver {
   Future<void> _showAccount({required bool initialized}) async {
     if (supportsAutoImport) await _activateAutoImport();
     _biometric = await device.cacheEnabled(_owner);
+    _screenLockEnabled = await device.screenLockEnabled(_owner);
     _stage = initialized ? VaultStage.locked : VaultStage.setup;
     notifyListeners();
   }
@@ -441,6 +458,66 @@ class MobileVault extends VaultDriver {
       throw const VaultException(
         'The biometric setting could not be saved. Check device enrollment and try again.',
       );
+    }
+  }
+
+  @override
+  Future<void> unlockScreenLock() async {
+    final generation = _generation;
+    final owner = _owner;
+    Uint8List? stored;
+    try {
+      if (!_screenLockEnabled) {
+        throw const VaultException('Enable Device Screen Lock in Settings first.');
+      }
+      await _passwordForUnlock();
+      await _platform(() async {
+        stored = await device.screenLockKey(owner);
+      });
+      _active(generation);
+      final key = stored;
+      if (key == null) {
+        throw const VaultException('Unlock with your passphrase and set up Device Screen Lock again.');
+      }
+      _unlock(owner, crypto.importKey(key));
+    } on VaultException {
+      rethrow;
+    } on Exception {
+      throw const VaultException('Screen lock verification did not complete. Try again or use your vault passphrase.');
+    } finally {
+      stored?.fillRange(0, stored!.length, 0);
+    }
+  }
+
+  @override
+  Future<void> setScreenLock(bool enabled) async {
+    final owner = _owner;
+    final repo = _open;
+    Uint8List? key;
+    try {
+      if (enabled) {
+        _screenLockAvailable = await device.screenLockAvailable();
+        if (!_screenLockAvailable) {
+          throw const VaultException('Set a PIN, pattern, password, or passcode in your device settings first.');
+        }
+        repo.checkOpen();
+        key = repo.vaultKey.extractBytes();
+        await _platform(() => device.setScreenLockKey(owner, key));
+        repo.checkOpen();
+        await device.setScreenLockEnabled(owner, true);
+        _screenLockEnabled = true;
+      } else {
+        await device.setScreenLockEnabled(owner, false);
+        _screenLockEnabled = false;
+        await device.setScreenLockKey(owner, null);
+      }
+    } on VaultException {
+      rethrow;
+    } on Exception {
+      throw const VaultException('The device could not save the screen lock setting.');
+    } finally {
+      key?.fillRange(0, key.length, 0);
+      if (!_disposed) notifyListeners();
     }
   }
 
@@ -745,6 +822,8 @@ class MobileVault extends VaultDriver {
     _account = null;
     _cachedPassword = null;
     _biometric = false;
+    final clearScreenLock = _screenLockEnabled;
+    _screenLockEnabled = false;
     _stage = VaultStage.signedOut;
     notifyListeners();
     await device.setSession(null);
@@ -754,6 +833,14 @@ class MobileVault extends VaultDriver {
       // The cleared session prevents reuse of the saved account state.
     }
     if (owner != null) {
+      if (clearScreenLock) {
+        try {
+          await device.setScreenLockEnabled(owner, false);
+          await device.setScreenLockKey(owner, null);
+        } on Exception {
+          // The local vault session has already been cleared.
+        }
+      }
       await Future.wait([
         VaultRepository.clearListCache(device, owner),
         VaultRepository.clearThumbnailCache(device, owner),
@@ -1052,6 +1139,8 @@ class MobileVault extends VaultDriver {
 
   @override
   void dispose() {
+    _disposed = true;
+    _generation++;
     _backgroundTimer?.cancel();
     _shareTimer?.cancel();
     _repository?.close();

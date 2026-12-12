@@ -293,6 +293,11 @@ class _AccountGateState extends State<AccountGate> {
                     onPressed: _busy ? null : () => run(driver.unlockBiometric),
                     child: const Text('Unlock with biometrics'),
                   ),
+                if (driver.screenLockEnabled)
+                  CupertinoButton(
+                    onPressed: _busy ? null : () => run(driver.unlockScreenLock),
+                    child: const Text('Unlock with device screen lock'),
+                  ),
                 CupertinoButton(
                   onPressed: _busy
                       ? null
@@ -534,6 +539,18 @@ class _SettingsState extends State<Settings> {
                       onChanged: _busy || !driver.biometricsAvailable
                           ? null
                           : (value) => run(() => driver.setBiometric(value)),
+                    ),
+                  ),
+                  VaultRow(
+                    title: 'Device Screen Lock',
+                    subtitle: driver.screenLockAvailable
+                        ? 'Use your device PIN, pattern, password, or passcode'
+                        : 'Set a screen lock on this device to enable',
+                    trailing: CupertinoSwitch(
+                      value: driver.screenLockEnabled,
+                      onChanged: _busy || (!driver.screenLockAvailable && !driver.screenLockEnabled)
+                          ? null
+                          : (value) => run(() => driver.setScreenLock(value)),
                     ),
                   ),
                 ],
