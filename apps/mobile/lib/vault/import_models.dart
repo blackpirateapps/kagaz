@@ -10,15 +10,23 @@ class InboxFile {
 }
 
 class WatchedFolder {
-  const WatchedFolder(this.id, this.name, this.paused, this.permissionLost);
+  const WatchedFolder(
+    this.id,
+    this.name,
+    this.paused,
+    this.permissionLost, [
+    this.excluded = 0,
+  ]);
   final String id, name;
   final bool paused, permissionLost;
+  final int excluded;
 }
 
 class AutoImportStatus {
   const AutoImportStatus({
     this.enabled = false,
     this.credentialReady = false,
+    this.manualSyncPending = false,
     this.wifi = true,
     this.recursive = true,
     this.existing = false,
@@ -39,6 +47,7 @@ class AutoImportStatus {
       AutoImportStatus(
         enabled: map['enabled'] == true,
         credentialReady: map['credentialReady'] == true,
+        manualSyncPending: map['manualSyncPending'] == true,
         wifi: map['wifi'] != false,
         recursive: map['recursive'] != false,
         existing: map['existing'] == true,
@@ -61,6 +70,7 @@ class AutoImportStatus {
               folder['name'] as String,
               folder['paused'] == true,
               folder['permissionLost'] == true,
+              folder['excluded'] as int? ?? 0,
             ),
         ],
       );
@@ -70,6 +80,7 @@ class AutoImportStatus {
 
   final bool enabled,
       credentialReady,
+      manualSyncPending,
       wifi,
       recursive,
       existing,

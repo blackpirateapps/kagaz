@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import androidx.work.ExistingWorkPolicy
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONArray
@@ -170,9 +171,10 @@ internal class ImportChannel(private val activity: MainActivity, val channel: Me
             "pause" -> store.pause(folder(store, args).id, args["value"] == true)
             "importExisting" -> {
                 val folder = folder(store, args)
-                store.db.execSQL("""UPDATE queue SET state='waiting', seen=?,attempts=0,retry_at=0
-                    WHERE folder=? AND state='baseline' AND (nested=0 OR ?=1)""",
-                    arrayOf<Any?>(System.currentTimeMillis(), folder.id, if (prefs.optBoolean("recursive", true)) 1 else 0))
+                if (folder.paused || folder.denied) throw ImportFailure("permission")
+                if (store.queueExisting(folder, System.currentTimeMillis()) > 0) {
+                    ImportWork.scan(context, args["account"] as String)
+                }
             }
             "reimport" -> {
                 val folder = folder(store, args)
@@ -192,11 +194,13 @@ internal class ImportChannel(private val activity: MainActivity, val channel: Me
         }
         if (method == "configure" && args["key"] == "wifi") {
             val wifi = prefs.optBoolean("wifi", true)
-            ImportWork.refreshManualNetwork(context, wifi, args["account"] as String)
-            if (prefs.optBoolean("enabled")) ImportWork.upload(context, wifi, replace = true)
+            store.nextUploadAt()?.let { readyAt ->
+                ImportWork.refreshManualNetwork(context, wifi, readyAt, args["account"] as String)
+                if (prefs.optBoolean("enabled")) ImportWork.upload(context, wifi, readyAt, ExistingWorkPolicy.REPLACE)
+            }
         }
         if (method == "retry" || method == "provision" || method == "enroll" ||
-            method == "importExisting" || method == "reimport" || method == "pause" || method == "configure") {
+            method == "reimport" || method == "pause" || method == "configure") {
             ImportWork.schedule(context, prefs)
         }
     }

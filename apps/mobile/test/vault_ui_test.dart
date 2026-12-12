@@ -1102,6 +1102,54 @@ void main() {
     expect(tester.widget<CupertinoButton>(sync).onPressed, isNull);
   });
 
+  testWidgets('skipped files can be imported explicitly and the manual upload remains visible', (
+    tester,
+  ) async {
+    const folder = WatchedFolder('folder', 'Documents/Kagaz', false, false, 182);
+    final vault = _ImportVault()
+      ..autoImport = const AutoImportStatus(activity: 'paused', folders: [folder]);
+    await _show(tester, vault);
+    await _tapText(tester, 'Settings');
+    await _tapText(tester, 'Auto Import');
+    await tester.scrollUntilVisible(
+      find.text('Import skipped files'),
+      90,
+      scrollable: find.descendant(
+        of: find.byKey(const Key('auto-import-scroll')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _tapText(tester, 'Import skipped files');
+    expect(vault.requests, isEmpty);
+    await _tapText(tester, 'Import and Sync');
+    expect(vault.requests, ['importExisting']);
+    expect(vault.autoImport.enabled, isFalse);
+
+    vault.autoImport = const AutoImportStatus(
+      activity: 'pending',
+      folders: [WatchedFolder('folder', 'Documents/Kagaz', false, false)],
+      manualSyncPending: true,
+      pending: 182,
+    );
+    vault.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.text('Syncing…'), findsOneWidget);
+    expect(find.text('182 files waiting to upload.'), findsOneWidget);
+
+    vault.autoImport = AutoImportStatus(
+      activity: 'upload_unavailable',
+      folders: vault.autoImport.folders,
+      lastScan: DateTime.utc(2026, 1, 1),
+      scanSucceeded: true,
+      pending: 182,
+    );
+    vault.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.text('Upload encryption could not start. Queued files are still waiting.'), findsOneWidget);
+    expect(find.text('Sync Now'), findsOneWidget);
+  });
+
   for (final (width, height) in [(390, 844), (360, 800), (320, 600)]) {
     for (final theme in [Appearance.light, Appearance.dark]) {
       testWidgets(

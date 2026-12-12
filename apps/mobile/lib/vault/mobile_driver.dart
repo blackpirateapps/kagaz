@@ -877,7 +877,7 @@ class MobileVault extends VaultDriver {
     Map<String, Object?> args = const {},
   ]) => _guard(() async {
     final repo = _open;
-    final syncing = command == 'sync';
+    final syncing = command == 'sync' || command == 'importExisting';
     VaultException? missingImportApi;
     if (command == 'connect' ||
         command == 'rotate' ||

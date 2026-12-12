@@ -69,3 +69,9 @@ Verify copying into another app and uploading a JPEG and a PNG from the Android 
 - Applied `0003_auto_import.sql` to `kagaz-staging` and reran the operator migration command to verify the stored checksums. Deployed Worker version `7b3e0671-46b7-441f-a2fa-4cbd45fb0110` with the existing staging domain, private bucket, and five-minute cron.
 - Staging passed API health, import credential enrollment and renewal, upload scope enforcement, synthetic ciphertext upload and finalization, Inbox download and removal, and credential revocation on sign-out. Removed the synthetic account records and queued its object for reconciliation.
 - With the signed app from `7b3f538`, **Reconnect uploads** can enroll this device and **Sync Now** can use the staging service. Android folder and background execution still require device verification.
+
+### Signed Android import queue
+
+- A previous signed APK omitted JNI classes required by the bundled JNA library. The release shrinker now keeps the JNA bindings, and the signed workflow checks the DEX definitions and native libraries for all three architectures.
+- Sync Now keeps its pending state while work is scheduled. The uploader chains successive batches of eligible files and uses their recorded stability and retry times. The screen reports an encryption startup failure separately from the folder scan. Previously excluded files have an explicit confirmation and a one-time sync action.
+- All 34 Flutter tests and five Android JVM tests passed, including the queue status regression. Release Kotlin compilation passed. A host SQLite check drained 182 ready rows in 23 batches and verified delayed and excluded rows stayed ineligible. The earlier signed APK failed the new JNA check as expected. Device-side uploads with the updated APK still need verification.

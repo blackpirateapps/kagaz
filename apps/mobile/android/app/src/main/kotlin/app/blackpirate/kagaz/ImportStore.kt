@@ -114,9 +114,7 @@ internal class ImportStore(context: Context) : SQLiteOpenHelper(context, "auto-i
     }
 
     fun eligible(now: Long, limit: Int): List<ImportTask> = db.rawQuery("""SELECT q.id,q.folder,q.uri,q.size,q.modified,
-        q.state,q.seen,q.digest,q.payload,q.attempts,q.allow_duplicate FROM queue q JOIN folders f ON f.id=q.folder
-        WHERE f.paused=0 AND f.denied=0 AND q.state IN ('waiting','encrypted','retry')
-        AND (q.nested=0 OR CAST(? AS INTEGER)=1)
+        q.state,q.seen,q.digest,q.payload,q.attempts,q.allow_duplicate $activeQueue
         AND q.seen<=? AND q.retry_at<=? ORDER BY q.seen LIMIT ?""",
         arrayOf(recursionFlag(), (now - STABILITY_MILLIS).toString(), now.toString(), limit.toString())).use { rows ->
         buildList { while (rows.moveToNext()) add(task(rows)) }
@@ -180,10 +178,32 @@ internal class ImportStore(context: Context) : SQLiteOpenHelper(context, "auto-i
 
     private fun recursionFlag() = if (preferences().optBoolean("recursive", true)) "1" else "0"
 
-    fun pendingActive(): Boolean = db.rawQuery("""SELECT 1 FROM queue q JOIN folders f ON f.id=q.folder
+    private val activeQueue = """FROM queue q JOIN folders f ON f.id=q.folder
         WHERE f.paused=0 AND f.denied=0 AND (q.nested=0 OR CAST(? AS INTEGER)=1)
-        AND q.state IN ('waiting','encrypted','retry') LIMIT 1""", arrayOf(recursionFlag()))
-        .use { it.moveToFirst() }
+        AND q.state IN ('waiting','encrypted','retry')"""
+
+    fun nextUploadAt(): Long? = db.rawQuery("""SELECT MIN(MAX(q.seen + $STABILITY_MILLIS, q.retry_at))
+        $activeQueue""", arrayOf(recursionFlag())).use { row ->
+        if (row.moveToFirst() && !row.isNull(0)) row.getLong(0) else null
+    }
+
+    fun queueExisting(folder: WatchedTree, seen: Long): Int {
+        val values = ContentValues().apply {
+            put("state", "waiting")
+            put("seen", seen)
+            put("attempts", 0)
+            put("retry_at", 0)
+        }
+        return db.update("queue", values,
+            "folder=? AND state='baseline' AND (nested=0 OR CAST(? AS INTEGER)=1)",
+            arrayOf(folder.id, recursionFlag()))
+    }
+
+    private fun excludedByFolder(): Map<String, Int> = db.rawQuery("""SELECT folder, COUNT(*) FROM queue
+        WHERE state='baseline' AND (nested=0 OR CAST(? AS INTEGER)=1) GROUP BY folder""",
+        arrayOf(recursionFlag())).use { rows ->
+        buildMap { while (rows.moveToNext()) put(rows.getString(0), rows.getInt(1)) }
+    }
 
     fun count(states: String): Int = db.rawQuery("SELECT COUNT(*) FROM queue WHERE state IN ($states)", null)
         .use { it.moveToFirst(); it.getInt(0) }
@@ -191,21 +211,22 @@ internal class ImportStore(context: Context) : SQLiteOpenHelper(context, "auto-i
     fun status(context: Context): Map<String, Any?> {
         val prefs = preferences()
         val folders = folderList()
+        val excluded = excludedByFolder()
         val pending = count("'waiting','encrypted','retry'")
         val failed = count("'failed'")
         val enabled = prefs.optBoolean("enabled")
-        val manual = !enabled && ImportWork.manualPending(context)
+        val manual = ImportWork.manualPending(context)
         val current = get("activity")
         val ready = credentialReady()
         val activity = when {
             (enabled || manual) && current in listOf("scanning", "uploading") -> current
             folders.any { it.denied } -> "permission"
-            current == "scan_failed" -> "scan_failed"
+            current == "scan_failed" || current == "upload_unavailable" -> current
             (enabled || get("authRequired") == "true") && !ready -> "auth"
+            (enabled || manual) && pending > 0 && !ImportWork.connected(context, false) -> "network"
+            (enabled || manual) && pending > 0 && prefs.optBoolean("wifi", true) && !ImportWork.connected(context, true) -> "wifi"
+            failed > 0 && (pending == 0 || !manual) -> "failed"
             !enabled && !manual -> "paused"
-            pending > 0 && !ImportWork.connected(context, false) -> "network"
-            pending > 0 && prefs.optBoolean("wifi", true) && !ImportWork.connected(context, true) -> "wifi"
-            failed > 0 -> "failed"
             pending > 0 -> "pending"
             manual -> "queued"
             else -> "idle"
@@ -213,6 +234,7 @@ internal class ImportStore(context: Context) : SQLiteOpenHelper(context, "auto-i
         return mapOf(
             "enabled" to enabled,
             "credentialReady" to ready,
+            "manualSyncPending" to manual,
             "wifi" to prefs.optBoolean("wifi", true),
             "recursive" to prefs.optBoolean("recursive", true),
             "existing" to prefs.optBoolean("existing"),
@@ -226,7 +248,7 @@ internal class ImportStore(context: Context) : SQLiteOpenHelper(context, "auto-i
             "scanSucceeded" to (get("scanSucceeded") == "true"),
             "types" to types(prefs).toList(),
             "folders" to folders.map { mapOf("id" to it.id, "name" to it.name,
-                "paused" to it.paused, "permissionLost" to it.denied) },
+                "paused" to it.paused, "permissionLost" to it.denied, "excluded" to (excluded[it.id] ?: 0)) },
         )
     }
 

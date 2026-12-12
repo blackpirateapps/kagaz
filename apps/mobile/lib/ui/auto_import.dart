@@ -120,7 +120,8 @@ class _AutoImportScreenState extends State<AutoImportScreen> {
       'View folder settings',
       folder.paused ? 'Resume monitoring' : 'Pause monitoring',
       'Reconnect folder',
-      'Import previously excluded files',
+      if (!folder.paused && !folder.permissionLost)
+        'Import previously excluded files',
       'Reimport previously uploaded files',
       'Remove folder',
     ], (action) => action);
@@ -153,16 +154,7 @@ class _AutoImportScreenState extends State<AutoImportScreen> {
       case 'Reconnect folder':
         await _pick(folder);
       case 'Import previously excluded files':
-        if (await confirm(
-              context,
-              'Import existing files?',
-              'Kagaz will queue files excluded when this folder was added. Identical files already imported on this device are skipped.',
-              'Queue Files',
-              destructive: false,
-            ) &&
-            mounted) {
-          await _run('importExisting', {'id': folder.id});
-        }
+        await _importExisting([folder]);
       case 'Reimport previously uploaded files':
         if (await confirm(
               context,
@@ -184,6 +176,28 @@ class _AutoImportScreenState extends State<AutoImportScreen> {
             mounted) {
           await _run('remove', {'id': folder.id});
         }
+    }
+  }
+
+  Future<void> _importExisting(List<WatchedFolder> folders) async {
+    final folder = folders.length == 1
+        ? folders.single
+        : await choices(
+            context,
+            'Choose a folder',
+            folders,
+            (folder) => folder.name,
+          );
+    if (!mounted || folder == null) return;
+    if (await confirm(
+          context,
+          'Import existing files?',
+          'Kagaz will upload eligible files that were skipped when you added ${folder.name}.',
+          'Import and Sync',
+          destructive: false,
+        ) &&
+        mounted) {
+      await _run('importExisting', {'id': folder.id});
     }
   }
 
@@ -246,14 +260,18 @@ class _AutoImportScreenState extends State<AutoImportScreen> {
           MediaQuery.sizeOf(context).width >= 360 &&
           MediaQuery.textScalerOf(context).scale(16) <= 20;
       final supported = driver.supportsAutoImport;
-      final running = [
-        'queued',
-        'scanning',
-        'uploading',
-      ].contains(status.activity);
+      final running =
+          status.manualSyncPending ||
+          ['queued', 'scanning', 'uploading'].contains(status.activity);
       final canSync = status.folders.any(
         (folder) => !folder.paused && !folder.permissionLost,
       );
+      final skippedFolders = status.folders
+          .where(
+            (folder) =>
+                !folder.paused && !folder.permissionLost && folder.excluded > 0,
+          )
+          .toList();
       return ColoredBox(
         color: p.canvas,
         child: SafeArea(
@@ -439,6 +457,19 @@ class _AutoImportScreenState extends State<AutoImportScreen> {
                   _activityText(status),
                   style: TextStyle(fontSize: 13, color: p.secondary),
                 ),
+                if (!running && skippedFolders.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'Files already in these folders were skipped when the folders were added.',
+                    style: TextStyle(fontSize: 13, color: p.secondary),
+                  ),
+                  CupertinoButton(
+                    onPressed: _busy
+                        ? null
+                        : () => _importExisting(skippedFolders),
+                    child: const Text('Import skipped files'),
+                  ),
+                ],
                 if (status.activity == 'auth')
                   CupertinoButton(
                     onPressed: _busy ? null : () => _run('connect'),
@@ -550,6 +581,8 @@ class _AutoImportScreenState extends State<AutoImportScreen> {
     'pending' => '${fileCount(status.pending)} waiting to upload.',
     'failed' => 'Some files could not be uploaded.',
     'scan_failed' => 'The scan could not finish. Try syncing again.',
+    'upload_unavailable' =>
+      'Upload encryption could not start. Queued files are still waiting.',
     'queued' => 'Sync requested. Waiting for Android to start.',
     'paused' =>
       status.folders.isEmpty
