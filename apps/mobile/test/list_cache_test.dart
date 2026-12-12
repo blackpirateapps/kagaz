@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -11,6 +12,7 @@ import 'package:kagaz/vault/mobile_driver.dart';
 import 'package:kagaz/vault/models.dart';
 import 'package:kagaz/vault/platform.dart';
 import 'package:kagaz/vault/repository.dart';
+import 'package:pdfrx/pdfrx.dart';
 import 'package:sodium/sodium_sumo.dart';
 
 class _CacheApi extends VaultApi {
@@ -19,6 +21,9 @@ class _CacheApi extends VaultApi {
   final Json vault;
   final documents = <String, Json>{};
   final imports = <Json>[];
+  final documentAttachments = <String, List<Json>>{};
+  final downloads = <String, Uint8List>{};
+  int downloadReads = 0;
   Json? importKey;
   int listReads = 0, inboxReads = 0, keyReads = 0;
   bool offline = false;
@@ -33,7 +38,16 @@ class _CacheApi extends VaultApi {
     if (route == 'documents') {
       listReads++;
       yield* Stream.fromIterable(documents.values);
+    } else if (documentAttachments[route] case final attachments?) {
+      yield* Stream.fromIterable(attachments);
     }
+  }
+
+  @override
+  Future<Stream<List<int>>> download(String route) async {
+    downloadReads++;
+    _checkOnline();
+    return Stream.value(downloads[route]!);
   }
 
   @override
@@ -127,6 +141,50 @@ Future<void> _waitForLists(MobileVault driver) async {
   } finally {
     driver.removeListener(listener);
   }
+}
+
+final _png = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAcAAAAFAQMAAACzVGSbAAAAA1BMVEX/AAAZ4gk3AAAAC0lEQVQI12NggAEAAAoAAef42voAAAAASUVORK5CYII=',
+);
+
+Uint8List _pdfFixture() {
+  const content = '0 0 1 rg 12 12 172 220 re f';
+  final objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Resources << >> /MediaBox [0 0 200 250] /Contents 4 0 R >>',
+    '<< /Length ${content.length} >>\nstream\n$content\nendstream',
+  ];
+  final buffer = StringBuffer('%PDF-1.4\n');
+  final offsets = <int>[];
+  for (final (index, object) in objects.indexed) {
+    offsets.add(buffer.length);
+    buffer.write('${index + 1} 0 obj\n$object\nendobj\n');
+  }
+  final xref = buffer.length;
+  buffer.write('xref\n0 5\n0000000000 65535 f \n');
+  for (final offset in offsets) {
+    buffer.write('${offset.toString().padLeft(10, '0')} 00000 n \n');
+  }
+  buffer.write('trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n$xref\n%%EOF\n');
+  return Uint8List.fromList(ascii.encode(buffer.toString()));
+}
+
+Future<Uint8List> _encryptFixture(
+  VaultCrypto crypto, SecureKey key, Uint8List aad, [Uint8List? original]
+) async {
+  final bytes = BytesBuilder()..add(VaultCrypto.magic);
+  final frames = Stream.fromIterable([
+    SecretStreamPlainMessage(original ?? _png, additionalData: aad),
+    SecretStreamPlainMessage(Uint8List(0), additionalData: aad, tag: SecretStreamMessageTag.finalPush),
+  ]);
+  var header = true;
+  await for (final frame in crypto.sodium.crypto.secretStream.pushEx(messageStream: frames, key: key)) {
+    if (!header) bytes.add((ByteData(4)..setUint32(0, frame.message.length)).buffer.asUint8List());
+    bytes.add(frame.message);
+    header = false;
+  }
+  return bytes.takeBytes();
 }
 
 void main() {
@@ -231,6 +289,76 @@ void main() {
     },
   );
 
+  test('document thumbnails generate on demand and reopen from authenticated disk cache', () async {
+    final directory = await Directory.systemTemp.createTemp('kagaz-doc-thumbnail');
+    addTearDown(() => directory.delete(recursive: true));
+    final device = _CacheDevice(directory);
+    final account = crypto.id(32);
+    final api = _CacheApi({});
+    final vaultKey = crypto.key();
+    addTearDown(vaultKey.dispose);
+    final repo = VaultRepository(api, crypto, device, account, vaultKey.copy());
+    addTearDown(repo.close);
+    final doc = await repo.save(const VaultDocument(
+      id: '', title: 'Fixture', category: Category.other, style: RecordStyle.blank,
+    ));
+    Pdfrx.cacheDirectoryPath = directory.path;
+    final docContext = CryptoContext(account, doc.id);
+    final docKey = crypto.unwrap(vaultKey, api.documents[doc.id]!['wrappedKey'] as String, docContext.aad('document-key'));
+    addTearDown(docKey.dispose);
+    final route = 'documents/${doc.id}/attachments';
+    final rows = api.documentAttachments[route] = [];
+    for (final (kind, original) in [(FileKind.png, _png), (FileKind.pdf, _pdfFixture())]) {
+      final fileId = crypto.id();
+      final fileContext = CryptoContext(account, doc.id, fileId);
+      final fileKey = crypto.key();
+      addTearDown(fileKey.dispose);
+      rows.add({
+        'id': fileId,
+        'revision': 1,
+        'wrappedKey': crypto.wrap(docKey, fileKey, fileContext.aad('attachment-key')),
+        'metadata': crypto.sealJson(docKey, {
+          'label': 'Private fixture', 'filename': 'fixture.${kind.extension}', 'mime': kind.mime, 'size': original.length,
+        }, fileContext.aad('attachment-metadata')),
+      });
+      api.downloads['$route/$fileId/download'] = await _encryptFixture(crypto, fileKey, fileContext.aad('attachment-file'), original);
+    }
+    final files = (await repo.load()).single.attachments;
+    expect(await repo.thumbnail(files.first, document: doc.id, visible: () => false), isNull);
+    expect(api.downloadReads, 0);
+    final previews = <FileKind, Uint8List>{};
+    for (final file in files) {
+      final preview = await repo.thumbnail(file, document: doc.id, visible: () => true);
+      expect(preview, isNotNull, reason: 'Generate a thumbnail for ${file.kind}');
+      previews[file.kind] = preview!;
+    }
+    final thumbnailDirectory = Directory('${directory.path}/$account/thumbnails-v1');
+    final saved = (await thumbnailDirectory.list().toList()).whereType<File>().toList();
+    expect(saved, hasLength(2));
+    for (final entry in saved) {
+      final ciphertext = await entry.readAsString();
+      for (final thumbnail in previews.values) {
+        expect(ciphertext, isNot(contains(base64Encode(thumbnail))));
+      }
+    }
+
+    api.offline = true;
+    final restarted = VaultRepository(api, crypto, device, account, vaultKey.copy());
+    addTearDown(restarted.close);
+    final restored = (await restarted.restoreDocuments())!.single.attachments;
+    for (final file in restored) {
+      expect(await restarted.thumbnail(file, document: doc.id, visible: () => true), previews[file.kind]);
+    }
+    expect(api.downloadReads, 2);
+    for (final entry in saved) {
+      await entry.writeAsString('tampered');
+    }
+    await expectLater(
+      restarted.thumbnail(restored.first, document: doc.id, visible: () => true),
+      throwsA(isA<VaultException>()),
+    );
+  });
+
   test('Inbox restores multiple pages and import keys offline, with edits retained', () async {
     final directory = await Directory.systemTemp.createTemp(
       'kagaz-inbox-cache',
@@ -293,11 +421,13 @@ void main() {
           ),
           'metadata': crypto.sealJson(fileKey, {
             'label': 'Private Inbox file $number',
-            'filename': 'private-$number.pdf',
-            'mime': FileKind.pdf.mime,
-            'size': 512,
+            'filename': 'private-$number.png',
+            'mime': FileKind.png.mime,
+            'size': _png.length,
           }, context.aad('import-metadata')),
         });
+        api.downloads['imports/$id/download'] =
+            await _encryptFixture(crypto, fileKey, context.aad('import-file'));
         payload.fillRange(0, payload.length, 0);
       } finally {
         fileKey.dispose();
@@ -319,6 +449,8 @@ void main() {
     expect(vault.inbox, hasLength(2));
     expect(api.inboxReads, 4);
 
+    final thumbnail = await vault.thumbnail(vault.inbox.last.attachment, visible: () => true);
+    expect(thumbnail, isNotNull);
     await vault.renameInbox(vault.inbox.last, 'Renamed private file');
     await vault.deleteInbox(vault.inbox.first);
     final remaining = vault.inbox.single.id;
@@ -339,5 +471,7 @@ void main() {
     expect(restarted.inboxCount, 1);
     expect(offlineApi.inboxReads, 0);
     expect(offlineApi.keyReads, 0);
+    expect(await restarted.thumbnail(restarted.inbox.single.attachment, visible: () => true), thumbnail);
+    expect(offlineApi.downloadReads, 0);
   });
 }

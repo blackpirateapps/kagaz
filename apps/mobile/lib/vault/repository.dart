@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'dart:typed_data';
 
+import 'package:pdfrx/pdfrx.dart';
 import 'package:sodium/sodium_sumo.dart';
 
 import 'api.dart';
@@ -15,6 +18,7 @@ import 'platform.dart';
 
 part 'import_repository.dart';
 part 'list_cache.dart';
+part 'thumbnail_cache.dart';
 
 class VaultRepository {
   VaultRepository(
@@ -39,6 +43,7 @@ class VaultRepository {
   final _aborts = <String, TransferControl>{};
   final _selections = Map<SelectedAttachment, _Pending>.identity();
   final _previews = <String, File>{};
+  Future<void> _thumbnailWork = Future.value();
   (String, Json)? _create;
   final _inboxRows = <String, Json>{};
   DateTime? _inboxSyncedAt;
@@ -174,6 +179,9 @@ class VaultRepository {
 
   static Future<void> clearListCache(DeviceServices device, String account) =>
       _clearListCache(device, account);
+
+  static Future<void> clearThumbnailCache(DeviceServices device, String account) =>
+      _clearThumbnailCache(device, account);
 
   VaultDocument _decodeDocument(Json row, List<Json> attachments) {
     final id = row['id'] as String;
@@ -355,6 +363,7 @@ class VaultRepository {
     checkOpen();
     _documentRows.remove(doc.id);
     _attachmentRows.removeWhere((id, _) => id.startsWith('${doc.id}/'));
+    await _removeThumbnails(doc.id, doc.attachments.map((file) => file.id));
     await _cacheDocumentChange();
   }
 
@@ -637,59 +646,51 @@ class VaultRepository {
     await _write('DELETE', 'documents/$doc/attachments/$attachment', {});
     checkOpen();
     _attachmentRows.remove('$doc/$attachment');
+    await _removeThumbnails(doc, [attachment]);
     await _cacheDocumentChange();
   }
 
-  Future<File> preview(String doc, Attachment attachment) async {
-    final row = _attachmentRows['$doc/${attachment.id}'];
-    if (row == null)
+  Future<File> preview(String doc, Attachment attachment) =>
+      _previewFile(attachment, _attachmentSource(doc, attachment.id));
+
+  _FileSource _attachmentSource(String doc, String id) {
+    final row = _attachmentRows['$doc/$id'];
+    if (row == null) {
       throw const VaultException('Sync the vault before opening this file.');
-    final context = CryptoContext(account, doc, attachment.id);
+    }
+    final context = CryptoContext(account, doc, id);
+    final importKey = row['importKeyId'] as String?;
     final key = _documentKey(doc);
-    final SecureKey fileKey;
     try {
-      fileKey = crypto.unwrap(
-        key,
-        row['wrappedKey'] as String,
-        context.aad('attachment-key'),
+      return (
+        route: 'documents/$doc/attachments/$id/download',
+        key: crypto.unwrap(key, row['wrappedKey'] as String, context.aad('attachment-key')),
+        context: context,
+        fileAad: importKey == null
+            ? null
+            : ImportContext(account, id, importKey).aad('import-file'),
       );
     } finally {
       key.dispose();
     }
-    final importKey = row['importKeyId'] as String?;
-    return _previewFile(
-      'documents/$doc/attachments/${attachment.id}/download',
-      attachment,
-      fileKey,
-      context,
-      fileAad: importKey == null
-          ? null
-          : ImportContext(account, attachment.id, importKey).aad('import-file'),
-    );
   }
 
-  Future<File> _previewFile(
-    String route,
-    Attachment attachment,
-    SecureKey fileKey,
-    CryptoContext context, {
-    Uint8List? fileAad,
-  }) async {
+  Future<File> _previewFile(Attachment attachment, _FileSource source) async {
     File? partial;
     try {
       final directory = await device.previews();
       checkOpen();
       final stem = '${directory.path}/${crypto.id()}';
       partial = File('$stem.partial');
-      final response = await api.download(route);
+      final response = await api.download(source.route);
       await crypto.decryptFile(
         response.timeout(const Duration(seconds: 25)),
         partial,
-        fileKey,
-        context,
+        source.key,
+        source.context,
         attachment,
         checkOpen,
-        fileAad: fileAad,
+        fileAad: source.fileAad,
       );
       checkOpen();
       final verified = await partial.rename(
@@ -708,7 +709,7 @@ class VaultRepository {
         'The file could not be authenticated or read. Sync and try again.',
       );
     } finally {
-      fileKey.dispose();
+      source.key.dispose();
       if (partial != null) await _delete(partial);
     }
   }
@@ -720,6 +721,13 @@ class VaultRepository {
     await _delete(file);
   }
 }
+
+typedef _FileSource = ({
+  String route,
+  SecureKey key,
+  CryptoContext context,
+  Uint8List? fileAad,
+});
 
 class _Pending {
   const _Pending(this.doc, this.file, this.manifest, this.payload);

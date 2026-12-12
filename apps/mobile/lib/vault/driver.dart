@@ -134,6 +134,11 @@ abstract class VaultDriver extends ChangeNotifier {
   Future<void> rename(String documentId, Attachment attachment, String label);
   Future<void> remove(String documentId, String attachmentId);
   Future<File> preview(String documentId, Attachment attachment);
+  Future<Uint8List?> thumbnail(
+    Attachment attachment, {
+    String? documentId,
+    required bool Function() visible,
+  }) async => null;
   Future<void> discardPreview(File file);
   Future<void> export(File file, Attachment attachment, {Rect? origin});
   List<InboxFile> get inbox => const [];

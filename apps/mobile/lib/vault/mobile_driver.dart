@@ -753,7 +753,12 @@ class MobileVault extends VaultDriver {
     } on Exception {
       // The cleared session prevents reuse of the saved account state.
     }
-    if (owner != null) await VaultRepository.clearListCache(device, owner);
+    if (owner != null) {
+      await Future.wait([
+        VaultRepository.clearListCache(device, owner),
+        VaultRepository.clearThumbnailCache(device, owner),
+      ]);
+    }
   }
 
   @override
@@ -1014,6 +1019,14 @@ class MobileVault extends VaultDriver {
   @override
   Future<File> preview(String documentId, Attachment attachment) =>
       _guard(() => _open.preview(documentId, attachment));
+
+  @override
+  Future<Uint8List?> thumbnail(
+    Attachment attachment, {
+    String? documentId,
+    required bool Function() visible,
+  }) => _guard(() =>
+      _open.thumbnail(attachment, document: documentId, visible: visible));
 
   @override
   Future<void> discardPreview(File file) async {

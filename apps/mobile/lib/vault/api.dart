@@ -114,7 +114,7 @@ class VaultApi {
     }
   });
 
-  Future<HttpClientResponse> download(String route) => _network(() async {
+  Future<Stream<List<int>>> download(String route) => _network(() async {
     final request = await _request('GET', route);
     final response = await request.close().timeout(
       _timeout,

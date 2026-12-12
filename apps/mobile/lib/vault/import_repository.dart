@@ -214,16 +214,18 @@ extension ImportRepository on VaultRepository {
       _inboxRows[id] ??
       (throw const VaultException('Refresh the Inbox before trying again.'));
 
-  Future<File> previewImport(InboxFile file) async {
-    final row = _inboxRow(file.id);
+  Future<File> previewImport(InboxFile file) async =>
+      _previewFile(file.attachment, await _importSource(file.id));
+
+  Future<_FileSource> _importSource(String id) async {
+    final row = _inboxRow(id);
     final context = _importContext(row);
-    final key = await _fileImportKey(row);
-    return _previewFile(
-      'imports/${file.id}/download',
-      file.attachment,
-      key,
-      CryptoContext(account),
-      fileAad: context.aad('import-file'),
+    final aad = context.aad('import-file');
+    return (
+      route: 'imports/$id/download',
+      key: await _fileImportKey(row),
+      context: CryptoContext(account),
+      fileAad: aad,
     );
   }
 
@@ -265,6 +267,7 @@ extension ImportRepository on VaultRepository {
     });
     checkOpen();
     final removed = _inboxRows.remove(file.id);
+    await _removeThumbnails(null, [file.id]);
     await _cacheInboxChange(removed: removed == null ? 0 : 1);
   }
 
@@ -318,6 +321,7 @@ extension ImportRepository on VaultRepository {
       await Future.wait([
         _cacheDocumentChange(),
         _cacheInboxChange(removed: removed),
+        _removeThumbnails(null, files.map((file) => file.id)),
       ]);
       return decoded;
     } finally {

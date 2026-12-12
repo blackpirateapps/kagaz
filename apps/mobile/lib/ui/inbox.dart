@@ -5,6 +5,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import '../vault/driver.dart';
 import '../vault/import_models.dart';
 import '../vault/models.dart';
+import 'attachment_thumbnail.dart';
 import 'design.dart';
 import 'documents.dart';
 
@@ -449,6 +450,12 @@ class _InboxScreenState extends State<InboxScreen> {
                               children: [
                                 _InboxRow(
                                   file: file,
+                                  thumbnail: AttachmentThumbnail(
+                                    driver: driver,
+                                    file: file.attachment,
+                                    active: widget.active,
+                                    fallback: fileIcon(file.attachment.kind),
+                                  ),
                                   selecting: _selecting,
                                   selected: _selected.contains(file.id),
                                   onTap: _busy
@@ -584,12 +591,14 @@ class _InfoCard extends StatelessWidget {
 class _InboxRow extends StatelessWidget {
   const _InboxRow({
     required this.file,
+    required this.thumbnail,
     required this.selecting,
     required this.selected,
     this.onTap,
     this.onLongPress,
   });
   final InboxFile file;
+  final Widget thumbnail;
   final bool selecting, selected;
   final VoidCallback? onTap, onLongPress;
 
@@ -611,7 +620,7 @@ class _InboxRow extends StatelessWidget {
           borderRadius: BorderRadius.circular(14),
           child: Row(
             children: [
-              fileIcon(file.attachment.kind),
+              thumbnail,
               const SizedBox(width: 13),
               Expanded(
                 child: Column(

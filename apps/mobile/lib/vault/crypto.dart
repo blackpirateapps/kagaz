@@ -414,14 +414,62 @@ class VaultCrypto {
     void Function() checkOpen, {
     Uint8List? fileAad,
   }) async {
+    final output = await staging.open(mode: FileMode.writeOnly);
+    var complete = false;
+    try {
+      await _decryptFile(source, key, context, attachment, checkOpen, output.writeFrom, fileAad);
+      complete = true;
+    } finally {
+      await output.close();
+      if (!complete && await staging.exists()) await staging.delete();
+    }
+  }
+
+  Future<Uint8List> decryptFileBytes(
+    Stream<List<int>> source,
+    SecureKey key,
+    CryptoContext context,
+    Attachment attachment,
+    void Function() checkOpen, {
+    Uint8List? fileAad,
+  }) async {
+    _checkAttachmentSize(attachment);
+    final bytes = Uint8List(attachment.size);
+    var offset = 0;
+    var complete = false;
+    try {
+      await _decryptFile(source, key, context, attachment, checkOpen, (frame) {
+        bytes.setRange(offset, offset + frame.length, frame);
+        offset += frame.length;
+      }, fileAad);
+      complete = true;
+      return bytes;
+    } finally {
+      if (!complete) bytes.fillRange(0, bytes.length, 0);
+    }
+  }
+
+  void _checkAttachmentSize(Attachment attachment) {
+    if (attachment.size < 1 || attachment.size > maxPlaintext) {
+      throw const FormatException('Invalid file size');
+    }
+  }
+
+  Future<void> _decryptFile(
+    Stream<List<int>> source,
+    SecureKey key,
+    CryptoContext context,
+    Attachment attachment,
+    void Function() checkOpen,
+    FutureOr<void> Function(Uint8List) write,
+    Uint8List? fileAad,
+  ) async {
     final input = _StreamBytes(source);
     final stream = sodium.crypto.secretStream;
     final aad = fileAad ?? context.aad('attachment-file');
     final head = BytesBuilder(copy: true);
     var seen = 0;
     var ended = false;
-    bool complete = false;
-
     Stream<SecretStreamCipherMessage> cipher() async* {
       if (!_sameBytes((await input.read(magic.length))!, magic))
         throw const FormatException('Unknown file container');
@@ -441,10 +489,8 @@ class VaultCrypto {
       }
     }
 
-    final output = await staging.open(mode: FileMode.writeOnly);
     try {
-      if (attachment.size < 1 || attachment.size > maxPlaintext)
-        throw const FormatException('Invalid file size');
+      _checkAttachmentSize(attachment);
       await for (final frame in stream.pullEx(
         cipherStream: cipher(),
         key: key,
@@ -465,7 +511,7 @@ class VaultCrypto {
           try {
             if (head.length < 8) head.add(plain.take(8 - head.length).toList());
             seen += plain.length;
-            await output.writeFrom(plain);
+            await write(plain);
           } finally {
             plain.fillRange(0, plain.length, 0);
           }
@@ -479,11 +525,8 @@ class VaultCrypto {
         throw const FormatException('Attachment type disagrees with metadata');
       }
       checkOpen();
-      complete = true;
     } finally {
       await input.close();
-      await output.close();
-      if (!complete && await staging.exists()) await staging.delete();
     }
   }
 }

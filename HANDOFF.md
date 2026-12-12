@@ -127,3 +127,9 @@ Verify copying into another app and uploading a JPEG and a PNG from the Android 
 - **Details → Manage Sections** creates and renames sections, assigns attachments, and removes sections. Removing a section moves its files to Unfiled. **Jump to Section** scrolls to a section within Details.
 - Section names and assignments live in encrypted document details and use the document revision check. Older documents open with their flat attachment list. Details editing, property changes, reordering, and Inbox organization preserve sections.
 - Added a Flutter widget test for creating a section, assigning a file, and jumping to it. `git diff --check` passed. Run the Flutter suite with 3.50.3 and verify section navigation on signed devices.
+
+## Encrypted attachment thumbnails
+
+- Details and Inbox generate thumbnails on-device for visible image rows and the first page of visible PDFs. Scroll or reopen either screen to read previously generated thumbnails offline. Unsupported or unreadable files keep their file icon.
+- Thumbnail generation authenticates the entire attachment before rendering it in memory. The bounded disk cache uses authenticated encryption with the vault key and binds each entry to its account, service, document or Inbox, and file. Sign-out clears the cache, and deleting files clears their entries.
+- Flutter 3.50.3 passed the three cache tests, including offline restoration for both Details and Inbox, a tampered entry, and the visibility gate. The section widget test also passed. PDF rendering and on-device cache behavior still require signed-device verification.

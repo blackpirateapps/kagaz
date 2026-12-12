@@ -10,6 +10,7 @@ import '../vault/models.dart';
 import '../vault/import_models.dart';
 import '../vault/platform.dart';
 import 'attachment_sections.dart';
+import 'attachment_thumbnail.dart';
 import 'design.dart';
 import 'document_editor.dart';
 
@@ -982,7 +983,13 @@ class _DocumentDetailsState extends State<DocumentDetails>
                                     title: attachment.label,
                                     subtitle: attachment.subtitle,
                                     padding: 6,
-                                    leading: fileIcon(attachment.kind),
+                                    leading: AttachmentThumbnail(
+                                            key: ValueKey(attachment.id),
+                                            driver: driver,
+                                            file: attachment,
+                                            documentId: doc.id,
+                                            fallback: fileIcon(attachment.kind),
+                                          ),
                                     onTap: _working
                                         ? null
                                         : () => openAttachment(doc, attachment),
