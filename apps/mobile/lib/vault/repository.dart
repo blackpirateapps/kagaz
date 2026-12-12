@@ -14,6 +14,7 @@ import 'import_models.dart';
 import 'platform.dart';
 
 part 'import_repository.dart';
+part 'list_cache.dart';
 
 class VaultRepository {
   VaultRepository(
@@ -31,6 +32,9 @@ class VaultRepository {
   final SecureKey vaultKey;
   final _documentRows = <String, Json>{};
   final _attachmentRows = <String, Json>{};
+  DateTime? _documentsSyncedAt;
+  int _documentChanges = 0;
+  Future<void> _cacheWrites = Future.value();
   final _inFlight = <String, Future<Json>>{};
   final _aborts = <String, TransferControl>{};
   final _selections = Map<SelectedAttachment, _Pending>.identity();
@@ -71,6 +75,7 @@ class VaultRepository {
 
   Future<List<VaultDocument>> load() async {
     checkOpen();
+    final changes = _documentChanges;
     final documentRows = <String, Json>{};
     final attachmentRows = <String, Json>{};
     final docs = <VaultDocument>[];
@@ -86,14 +91,86 @@ class VaultRepository {
       }
     }
     checkOpen();
-    _documentRows
-      ..clear()
-      ..addAll(documentRows);
-    _attachmentRows
-      ..clear()
-      ..addAll(attachmentRows);
+    if (changes != _documentChanges) {
+      return _decodeDocuments(_documentRows, _attachmentRows);
+    }
+    _replaceDocumentRows(documentRows, attachmentRows);
+    _documentsSyncedAt = DateTime.now();
+    await _cacheDocuments();
     return docs;
   }
+
+  void _replaceDocumentRows(
+    Map<String, Json> documents,
+    Map<String, Json> attachments,
+  ) {
+    _documentRows
+      ..clear()
+      ..addAll(documents);
+    _attachmentRows
+      ..clear()
+      ..addAll(attachments);
+  }
+
+  List<VaultDocument> _decodeDocuments(
+    Map<String, Json> documents,
+    Map<String, Json> attachments,
+  ) {
+    final byDocument = <String, List<Json>>{};
+    for (final entry in attachments.entries) {
+      final id = entry.key.split('/').first;
+      (byDocument[id] ??= []).add(entry.value);
+    }
+    for (final rows in byDocument.values) {
+      rows.sort((a, b) => (a['id'] as String).compareTo(b['id'] as String));
+    }
+    return [
+      for (final entry in documents.entries)
+        _decodeDocument(entry.value, byDocument[entry.key] ?? const []),
+    ];
+  }
+
+  bool get documentsCacheFresh => _cacheFresh(_documentsSyncedAt);
+
+  Future<List<VaultDocument>?> restoreDocuments() async {
+    final cached = await _readCache('documents-v1');
+    if (cached == null || _closed || _documentChanges != 0) return null;
+    try {
+      final documents = (cached['documents'] as Json).cast<String, Json>();
+      final attachments = (cached['attachments'] as Json).cast<String, Json>();
+      final syncedAt = DateTime.fromMillisecondsSinceEpoch(
+        cached['syncedAt'] as int,
+      );
+      final decoded = _decodeDocuments(documents, attachments);
+      _replaceDocumentRows(documents, attachments);
+      _documentsSyncedAt = syncedAt;
+      return decoded;
+    } on Exception {
+      return null;
+    } on TypeError {
+      return null;
+    } on ArgumentError {
+      return null;
+    }
+  }
+
+  Future<void> _cacheDocumentChange() {
+    _documentChanges++;
+    return _cacheDocuments();
+  }
+
+  Future<void> _cacheDocuments() async {
+    if (_documentsSyncedAt case final syncedAt?) {
+      await _writeCache('documents-v1', {
+        'documents': Map.of(_documentRows),
+        'attachments': Map.of(_attachmentRows),
+        'syncedAt': syncedAt.millisecondsSinceEpoch,
+      });
+    }
+  }
+
+  static Future<void> clearListCache(DeviceServices device, String account) =>
+      _clearListCache(device, account);
 
   VaultDocument _decodeDocument(Json row, List<Json> attachments) {
     final id = row['id'] as String;
@@ -220,7 +297,9 @@ class VaultRepository {
       _create = null;
       checkOpen();
       _documentRows[created['id'] as String] = created;
-      return _decodeDocument(created, []);
+      final decoded = _decodeDocument(created, []);
+      await _cacheDocumentChange();
+      return decoded;
     }
     final key = _documentKey(draft.id);
     final Json payload;
@@ -242,7 +321,9 @@ class VaultRepository {
             .map((item) => item.value)
             .toList()
           ..sort((a, b) => (a['id'] as String).compareTo(b['id'] as String));
-    return _decodeDocument(updated, attachments);
+    final decoded = _decodeDocument(updated, attachments);
+    await _cacheDocumentChange();
+    return decoded;
   }
 
   Future<Json> _write(String method, String route, Json payload) async {
@@ -260,8 +341,10 @@ class VaultRepository {
     await _write('DELETE', 'documents/${doc.id}', {
       'expectedRevision': doc.revision,
     });
+    checkOpen();
     _documentRows.remove(doc.id);
     _attachmentRows.removeWhere((id, _) => id.startsWith('${doc.id}/'));
+    await _cacheDocumentChange();
   }
 
   Future<Directory> _pendingDirectory() async {
@@ -296,6 +379,7 @@ class VaultRepository {
     try {
       final result = _decodeAttachment(doc, key, row);
       _attachmentRows['$doc/${result.id}'] = row;
+      await _cacheDocumentChange();
       if (result.label != label) return await rename(doc, result, label);
       return result;
     } finally {
@@ -455,7 +539,7 @@ class VaultRepository {
     }
   }
 
-  Future<void> resume() async {
+  Future<bool> resume() async {
     final directory = await _pendingDirectory();
     final entries = await directory.list(followLinks: false).toList();
     final manifests = entries
@@ -489,6 +573,7 @@ class VaultRepository {
         await _cancel(pending);
       }
     }
+    return manifests.isNotEmpty;
   }
 
   Future<Attachment> rename(
@@ -526,6 +611,7 @@ class VaultRepository {
     );
     checkOpen();
     _attachmentRows['$doc/${attachment.id}'] = record;
+    await _cacheDocumentChange();
     final documentKey = _documentKey(doc);
     try {
       return _decodeAttachment(doc, documentKey, record);
@@ -536,7 +622,9 @@ class VaultRepository {
 
   Future<void> remove(String doc, String attachment) async {
     await _write('DELETE', 'documents/$doc/attachments/$attachment', {});
+    checkOpen();
     _attachmentRows.remove('$doc/$attachment');
+    await _cacheDocumentChange();
   }
 
   Future<File> preview(String doc, Attachment attachment) async {

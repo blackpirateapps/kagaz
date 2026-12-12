@@ -29,6 +29,10 @@ class MobileVault extends VaultDriver {
   final VaultCrypto crypto;
 
   String? _account;
+  PasswordEnvelope? _cachedPassword;
+  Future<void>? _documentRequest;
+  bool _forceDocumentSync = false;
+  int _documentChanges = 0;
   VaultRepository? _repository;
   (PasswordEnvelope, String)? _pendingSetup;
   ({String expected, String replacement})? _recoveryRotation;
@@ -160,7 +164,7 @@ class MobileVault extends VaultDriver {
         _stage = VaultStage.signedOut;
       } else {
         api.token = stored;
-        await _loadAccount();
+        if (!await _restoreAccount()) await _loadAccount();
       }
       _syncError = null;
     } on VaultException catch (error) {
@@ -190,14 +194,72 @@ class MobileVault extends VaultDriver {
     }
   }
 
+  String _sessionBinding(String token) => encodeBytes(
+    crypto.sodium.crypto.genericHash(message: utf8.encode(token)),
+  );
+
+  Future<bool> _restoreAccount() async {
+    final token = api.token;
+    if (token == null) return false;
+    final String account;
+    final PasswordEnvelope password;
+    try {
+      final stored = await device.vaultState();
+      if (stored == null || api.token != token) return false;
+      final data = jsonDecode(stored) as Json;
+      if (data['origin'] != api.origin ||
+          data['session'] != _sessionBinding(token)) {
+        return false;
+      }
+      account = data['account'] as String;
+      if (!RegExp(r'^[A-Za-z0-9_-]{22,128}$').hasMatch(account)) return false;
+      password = PasswordEnvelope.fromJson(data['password'] as Json);
+    } on Exception {
+      return false;
+    } on TypeError {
+      return false;
+    }
+    _account = account;
+    _cachedPassword = password;
+    await _showAccount(initialized: true);
+    return true;
+  }
+
+  Future<void> _rememberPassword(PasswordEnvelope envelope) async {
+    final token = api.token;
+    final account = _account;
+    if (token == null || account == null) return;
+    _cachedPassword = envelope;
+    try {
+      await device.setVaultState(
+        jsonEncode({
+          'origin': api.origin,
+          'session': _sessionBinding(token),
+          'account': account,
+          'password': envelope.toJson(),
+        }),
+      );
+    } on Exception {
+      // The current session remains usable when protected storage is unavailable.
+    }
+  }
+
   Future<void> _loadAccount() async {
     final vault = await api.json('GET', 'vault');
     _account = vault['account'] as String;
+    final initialized = vault['initialized'] == true;
+    if (initialized && vault['password'] != null) {
+      await _rememberPassword(
+        PasswordEnvelope.fromJson(vault['password'] as Json),
+      );
+    }
+    await _showAccount(initialized: initialized);
+  }
+
+  Future<void> _showAccount({required bool initialized}) async {
     if (supportsAutoImport) await _activateAutoImport();
     _biometric = await device.cacheEnabled(_owner);
-    _stage = vault['initialized'] == true
-        ? VaultStage.locked
-        : VaultStage.setup;
+    _stage = initialized ? VaultStage.locked : VaultStage.setup;
     notifyListeners();
   }
 
@@ -306,6 +368,8 @@ class MobileVault extends VaultDriver {
       rethrow;
     }
     _active(generation);
+    await _rememberPassword(pending.$1);
+    _active(generation);
     final key = _setupUnlock;
     _setupUnlock = null;
     _pendingSetup = null;
@@ -320,9 +384,9 @@ class MobileVault extends VaultDriver {
   Future<void> unlock(String password) async {
     final generation = _generation;
     final owner = _owner;
-    final envelope = await _getEnvelope();
+    final envelope = await _passwordForUnlock();
     final key = await _guard(
-      () => crypto.unlockPassword(password, envelope.$1, CryptoContext(owner)),
+      () => crypto.unlockPassword(password, envelope, CryptoContext(owner)),
     );
     try {
       _active(generation);
@@ -338,7 +402,7 @@ class MobileVault extends VaultDriver {
     final generation = _generation;
     final owner = _owner;
     try {
-      await _getEnvelope();
+      await _passwordForUnlock();
       final stored = await _platform(() => device.cachedKey(owner));
       if (stored == null)
         throw const VaultException(
@@ -379,6 +443,19 @@ class MobileVault extends VaultDriver {
     }
   }
 
+  Future<PasswordEnvelope> _passwordForUnlock() async {
+    try {
+      return (await _getEnvelope()).$1;
+    } on VaultException catch (error) {
+      final cached = _cachedPassword;
+      if (cached != null &&
+          (error.code == 'network' || error.code == 'service_unavailable')) {
+        return cached;
+      }
+      rethrow;
+    }
+  }
+
   Future<(PasswordEnvelope, String)> _getEnvelope() async => _guard(() async {
     final data = await api.json('GET', 'vault');
     if (data['initialized'] != true || data['account'] != _owner) {
@@ -389,6 +466,9 @@ class MobileVault extends VaultDriver {
     final envelope = PasswordEnvelope.fromJson(data['password'] as Json);
     if (envelope.revision != data['revision'])
       throw const FormatException('Envelope revision mismatch');
+    if (_cachedPassword == null || !_sameEnvelope(_cachedPassword!, envelope)) {
+      await _rememberPassword(envelope);
+    }
     return (envelope, data['recovery'] as String);
   });
 
@@ -407,7 +487,7 @@ class MobileVault extends VaultDriver {
 
   Future<void> _afterUnlock() async {
     try {
-      await refresh();
+      await _refreshDocuments(restore: true);
     } on VaultException {
       // Vault displays the sync error with Retry.
     }
@@ -459,7 +539,9 @@ class MobileVault extends VaultDriver {
         previous.$1.revision + 1,
       );
       _active(generation);
-      final proof = await _guard(() => _fresh('password', requestAccountPassword));
+      final proof = await _guard(
+        () => _fresh('password', requestAccountPassword),
+      );
       _active(generation);
       VaultException? uncertainty;
       try {
@@ -471,7 +553,11 @@ class MobileVault extends VaultDriver {
           }),
         );
         final confirmed = PasswordEnvelope.fromJson(result['password'] as Json);
-        if (_sameEnvelope(confirmed, candidate)) return;
+        if (_sameEnvelope(confirmed, candidate)) {
+          _active(generation);
+          await _rememberPassword(confirmed);
+          return;
+        }
       } on VaultException catch (error) {
         if (![
           'network',
@@ -652,17 +738,25 @@ class MobileVault extends VaultDriver {
   }
 
   Future<void> _expireSession() async {
-    lock();
+    final owner = _account;
+    lock(restartSetup: false);
     api.token = null;
     _account = null;
+    _cachedPassword = null;
     _biometric = false;
     _stage = VaultStage.signedOut;
     notifyListeners();
     await device.setSession(null);
+    try {
+      await device.setVaultState(null);
+    } on Exception {
+      // The cleared session prevents reuse of the saved account state.
+    }
+    if (owner != null) await VaultRepository.clearListCache(device, owner);
   }
 
   @override
-  void lock() {
+  void lock({bool restartSetup = true}) {
     _generation++;
     _backgroundTimer?.cancel();
     _repository?.close();
@@ -676,6 +770,8 @@ class MobileVault extends VaultDriver {
     final resetSetup = _stage == VaultStage.setup && _pendingSetup != null;
     _pendingSetup = null;
     _documents = [];
+    _documentRequest = null;
+    _forceDocumentSync = false;
     _inbox = [];
     _inboxCount = 0;
     _inboxCursor = null;
@@ -688,7 +784,7 @@ class MobileVault extends VaultDriver {
     _shareTimer?.cancel();
     unawaited(_clearTemporary());
     if (_stage == VaultStage.open) _stage = VaultStage.locked;
-    if (resetSetup) {
+    if (restartSetup && resetSetup) {
       _stage = VaultStage.starting;
       unawaited(start());
     }
@@ -705,31 +801,55 @@ class MobileVault extends VaultDriver {
   }
 
   @override
-  Future<void> refresh() async {
+  Future<void> refresh() => _refreshDocuments();
+
+  Future<void> _refreshDocuments({bool restore = false}) async {
     final repo = _open;
+    if (!restore) _forceDocumentSync = true;
+    await (_documentRequest ??= Future<void>.microtask(
+      () => _readDocuments(repo, restore),
+    ));
+  }
+
+  Future<void> _readDocuments(VaultRepository repo, bool restore) async {
+    if (_repository != repo) return;
+    final changes = _documentChanges;
     _loading = true;
     _syncError = null;
     notifyListeners();
     try {
+      if (restore) {
+        final cached = await repo.restoreDocuments();
+        if (_repository != repo) return;
+        if (cached != null && changes == _documentChanges) {
+          _documents = cached;
+          notifyListeners();
+        }
+      }
+      var resumed = false;
       if (!_resumingTransfers && _resumedTransfersFor != repo) {
         _resumingTransfers = true;
         try {
-          await _guard(repo.resume);
-          _resumedTransfersFor = repo;
+          resumed = await _guard(repo.resume);
+          if (_repository == repo) _resumedTransfersFor = repo;
         } on VaultException catch (error) {
           if (_repository == repo) _syncError = error.message;
         } finally {
           _resumingTransfers = false;
         }
       }
-      final result = await _guard(repo.load);
       if (_repository != repo) return;
-      _documents = result;
+      if (!_forceDocumentSync && !resumed && repo.documentsCacheFresh) return;
+      final result = await _guard(repo.load);
+      if (_repository == repo && changes == _documentChanges)
+        _documents = result;
     } on VaultException catch (error) {
       if (_repository == repo) _syncError = error.message;
       rethrow;
     } finally {
       if (_repository == repo) {
+        _documentRequest = null;
+        _forceDocumentSync = false;
         _loading = false;
         notifyListeners();
       }
@@ -737,10 +857,12 @@ class MobileVault extends VaultDriver {
   }
 
   Future<T> _guard<T>(Future<T> Function() operation) async {
+    final token = api.token;
     try {
       return await operation();
     } on VaultException catch (error) {
-      if (error.code == 'session_required') await _expireSession();
+      if (error.code == 'session_required' && api.token == token)
+        await _expireSession();
       rethrow;
     } on FormatException {
       throw const VaultException(
@@ -762,6 +884,7 @@ class MobileVault extends VaultDriver {
   }
 
   void _replace(VaultDocument doc) {
+    _documentChanges++;
     final index = _documents.indexWhere((item) => item.id == doc.id);
     if (index == -1) {
       _documents.add(doc);
@@ -787,6 +910,7 @@ class MobileVault extends VaultDriver {
       throw const VaultException('This document is no longer available.');
     await repo.deleteDocument(doc);
     repo.checkOpen();
+    _documentChanges++;
     _documents.removeWhere((doc) => doc.id == id);
     notifyListeners();
   });

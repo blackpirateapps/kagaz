@@ -222,7 +222,9 @@ extension ImportRepository on VaultRepository {
       for (final file in files) {
         _inboxRows.remove(file.id);
       }
-      return _decodeDocument(record, attachments);
+      final decoded = _decodeDocument(record, attachments);
+      await _cacheDocumentChange();
+      return decoded;
     } finally {
       if (_closed) _organizing = null;
       _organizationActive = false;

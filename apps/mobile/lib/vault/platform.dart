@@ -50,6 +50,10 @@ class DeviceServices {
   Future<void> setSession(String? value) => value == null
       ? _storage.delete(key: 'session-v1')
       : _storage.write(key: 'session-v1', value: value);
+  Future<String?> vaultState() => _storage.read(key: 'vault-state-v1');
+  Future<void> setVaultState(String? value) => value == null
+      ? _storage.delete(key: 'vault-state-v1')
+      : _storage.write(key: 'vault-state-v1', value: value);
   Future<String?> cachedKey(String account) =>
       _biometricStorage.read(key: 'vault.$account');
   Future<void> setCachedKey(String account, String? value) => value == null

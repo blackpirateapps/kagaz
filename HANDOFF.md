@@ -104,3 +104,9 @@ Verify copying into another app and uploading a JPEG and a PNG from the Android 
 - **Copy Recovery Key** is available during vault setup and in **Settings → Recovery Key** when generating a replacement. Save and acknowledge the new key before activating it with a fresh account verification. Earlier keys cannot be reconstructed from their recovery envelopes.
 - Rotation replaces the encrypted recovery envelope using a compare-and-swap check. The password envelope, vault key, encrypted documents, and attachments keep their existing values. Retrying a confirmed replacement is safe.
 - All 38 Flutter tests and both Worker integration cases passed. Coverage includes clipboard copy before activation, cross-account proof rejection, and concurrent rotations. Verify account reauthentication and recovery with a rotated key on a signed device after deploying the Worker.
+
+## Encrypted Vault list cache
+
+- The device restores the latest document and attachment metadata after unlock from an authenticated, account-bound snapshot. Fresh snapshots can skip the document list request for one minute. Pull to refresh still syncs with the service. A previously signed-in device can unlock and read its saved list when the Worker is unreachable.
+- The cache contains encrypted metadata and is cleared on sign-out. Lock clears the unlocked key and list from memory. The protected account state holds the passphrase envelope for offline unlock.
+- All 39 Flutter tests passed, including offline cold start, lock and reopen without a list request, wrong-key rejection, deletion persistence, and sign-out cleanup. Verify device storage and offline reopening with a signed build.

@@ -130,15 +130,16 @@ class VaultCrypto {
   String seal(SecureKey key, Uint8List plain, Uint8List aad) {
     final aead = sodium.crypto.aeadXChaCha20Poly1305IETF;
     final nonce = sodium.randombytes.buf(aead.nonceBytes);
-    return encodeBytes([
-      ...nonce,
-      ...aead.encrypt(
-        message: plain,
-        nonce: nonce,
-        key: key,
-        additionalData: aad,
-      ),
-    ]);
+    final encrypted = aead.encrypt(
+      message: plain,
+      nonce: nonce,
+      key: key,
+      additionalData: aad,
+    );
+    final packed = Uint8List(nonce.length + encrypted.length)
+      ..setAll(0, nonce)
+      ..setAll(nonce.length, encrypted);
+    return encodeBytes(packed);
   }
 
   Uint8List open(SecureKey key, String packed, Uint8List aad) {
