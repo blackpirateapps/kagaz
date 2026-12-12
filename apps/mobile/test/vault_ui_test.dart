@@ -329,6 +329,30 @@ class _ImportVault extends _SyntheticVault {
   }
 }
 
+class _PagedImportVault extends _ImportVault {
+  _PagedImportVault() : super(supportsAutoImport: false, populated: false) {
+    _addPage(1, 24);
+  }
+
+  int pageRequests = 0;
+  @override
+  bool get hasMoreImports => pageRequests == 0;
+
+  void _addPage(int first, int last) {
+    for (var index = first; index <= last; index++) {
+      files.add(_ImportVault._example('$index', 'Inbox file $index', FileKind.pdf, 512));
+    }
+  }
+
+  @override
+  Future<void> refreshInbox({bool more = false}) async {
+    if (!more || !hasMoreImports) return;
+    pageRequests++;
+    _addPage(25, 28);
+    notifyListeners();
+  }
+}
+
 final _screen = GlobalKey();
 
 Future<void> _show(
@@ -1042,6 +1066,22 @@ void main() {
       semantics.dispose();
     },
   );
+
+  testWidgets('Inbox loads the next page while scrolling', (tester) async {
+    final vault = _PagedImportVault();
+    await _show(tester, vault);
+    await _tapText(tester, 'Inbox');
+    expect(vault.pageRequests, 0);
+    expect(find.text('Load more'), findsNothing);
+    final scrollable = find.descendant(
+      of: find.byKey(const Key('inbox-scroll')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(find.text('Inbox file 27'), 250, scrollable: scrollable);
+    await tester.pumpAndSettle();
+    expect(vault.pageRequests, 1);
+    expect(find.text('Inbox file 27').hitTestable(), findsOneWidget);
+  });
 
   testWidgets('Inbox shows loading, empty, and Android-only settings states', (
     tester,

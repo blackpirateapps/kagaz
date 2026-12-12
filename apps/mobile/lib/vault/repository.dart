@@ -41,6 +41,9 @@ class VaultRepository {
   final _previews = <String, File>{};
   (String, Json)? _create;
   final _inboxRows = <String, Json>{};
+  DateTime? _inboxSyncedAt;
+  int _cachedInboxCount = 0, _inboxChanges = 0;
+  String? _cachedInboxCursor;
   final _importKeyRows = <String, Json>{};
   (String, Json)? _organizing;
   bool _organizationActive = false;

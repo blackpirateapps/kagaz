@@ -56,10 +56,17 @@ extension ImportRepository on VaultRepository {
     );
   }
 
-  Future<SecureKey> _fileImportKey(Json row) async {
+  Future<SecureKey> _fileImportKey(
+    Json row, {
+    Map<String, Json>? cachedKeys,
+  }) async {
+    checkOpen();
     final context = _importContext(row);
-    var keyRow = _importKeyRows[context.keyId];
+    var keyRow = (cachedKeys ?? _importKeyRows)[context.keyId];
     if (keyRow == null) {
+      if (cachedKeys != null) {
+        throw const FormatException('Missing cached import key');
+      }
       keyRow =
           (await api.json('GET', 'imports/keys/${context.keyId}'))['key']
               as Json?;
@@ -82,29 +89,110 @@ extension ImportRepository on VaultRepository {
     return ImportContext(account, row['id'] as String, row['keyId'] as String);
   }
 
-  Future<InboxPage> inboxPage([String? after]) async {
-    final response = await api.json(
-      'GET',
-      'imports?limit=25${after == null ? '' : '&after=$after'}',
-    );
-    final rows = (response['items'] as List).cast<Json>();
-    final files = <InboxFile>[];
-    for (final row in rows) {
-      files.add(await _decodeImport(row));
+  bool get inboxCacheFresh => _cacheFresh(_inboxSyncedAt);
+
+  bool inboxNeedsRefreshAfter(DateTime upload) =>
+      _inboxSyncedAt == null || upload.isAfter(_inboxSyncedAt!);
+
+  Future<InboxPage?> restoreInbox() async {
+    final cached = await _readCache('inbox-v1');
+    if (cached == null || _closed || _inboxChanges != 0) return null;
+    try {
+      final rows = (cached['rows'] as Json).cast<String, Json>();
+      final keys = (cached['keys'] as Json).cast<String, Json>();
+      final count = cached['count'] as int;
+      final next = cached['next'] as String?;
+      final syncedAt = DateTime.fromMillisecondsSinceEpoch(
+        cached['syncedAt'] as int,
+      );
+      final files = [
+        for (final row in rows.values)
+          await _decodeImport(row, cachedKeys: keys),
+      ];
+      if (_closed || _inboxChanges != 0) return null;
+      _inboxRows.addAll(rows);
+      _importKeyRows.addAll(keys);
+      _cachedInboxCount = count;
+      _cachedInboxCursor = next;
+      _inboxSyncedAt = syncedAt;
+      return (files: files, count: count, next: next);
+    } on Exception {
+      return null;
+    } on TypeError {
+      return null;
     }
-    checkOpen();
-    for (final row in rows) {
-      _inboxRows[row['id'] as String] = row;
-    }
-    return (
-      files: files,
-      count: response['count'] as int,
-      next: response['next'] as String?,
-    );
   }
 
-  Future<InboxFile> _decodeImport(Json row) async {
-    final key = await _fileImportKey(row);
+  Future<InboxPage?> inboxPage({String? after, int minimum = 0}) async {
+    final changes = _inboxChanges;
+    final started = DateTime.now();
+    final rows = <String, Json>{};
+    final files = <InboxFile>[];
+    var cursor = after;
+    final cursors = <String>{?after};
+    int count;
+    do {
+      final response = await api.json(
+        'GET',
+        'imports?limit=50${cursor == null ? '' : '&after=${Uri.encodeQueryComponent(cursor)}'}',
+      );
+      checkOpen();
+      for (final row in (response['items'] as List).cast<Json>()) {
+        final id = row['id'] as String;
+        if (rows.containsKey(id)) continue;
+        files.add(await _decodeImport(row));
+        rows[id] = row;
+      }
+      count = response['count'] as int;
+      cursor = response['next'] as String?;
+      if (cursor != null && !cursors.add(cursor)) {
+        throw const VaultException(
+          'The vault service could not finish syncing the Inbox.',
+        );
+      }
+    } while (cursor != null && files.length < minimum);
+    checkOpen();
+    if (changes != _inboxChanges) return null;
+    if (after == null) {
+      _inboxRows.clear();
+      _inboxSyncedAt = started;
+    }
+    _inboxRows.addAll(rows);
+    _cachedInboxCount = count;
+    _cachedInboxCursor = cursor;
+    await _cacheInbox();
+    return (files: files, count: count, next: cursor);
+  }
+
+  Future<void> _cacheInboxChange({int removed = 0}) {
+    _inboxChanges++;
+    _cachedInboxCount = (_cachedInboxCount - removed).clamp(
+      0,
+      _cachedInboxCount,
+    );
+    return _cacheInbox();
+  }
+
+  Future<void> _cacheInbox() async {
+    if (_inboxSyncedAt case final syncedAt?) {
+      await _writeCache('inbox-v1', {
+        'rows': Map.of(_inboxRows),
+        'keys': {
+          for (final row in _inboxRows.values)
+            row['keyId'] as String: ?_importKeyRows[row['keyId']],
+        },
+        'count': _cachedInboxCount,
+        'next': _cachedInboxCursor,
+        'syncedAt': syncedAt.millisecondsSinceEpoch,
+      });
+    }
+  }
+
+  Future<InboxFile> _decodeImport(
+    Json row, {
+    Map<String, Json>? cachedKeys,
+  }) async {
+    final key = await _fileImportKey(row, cachedKeys: cachedKeys);
     try {
       checkOpen();
       final context = _importContext(row);
@@ -167,6 +255,7 @@ extension ImportRepository on VaultRepository {
     final decoded = await _decodeImport(updated);
     checkOpen();
     _inboxRows[file.id] = updated;
+    await _cacheInboxChange();
     return decoded;
   }
 
@@ -174,7 +263,9 @@ extension ImportRepository on VaultRepository {
     await _write('DELETE', 'imports/${file.id}', {
       'expectedRevision': file.attachment.revision,
     });
-    _inboxRows.remove(file.id);
+    checkOpen();
+    final removed = _inboxRows.remove(file.id);
+    await _cacheInboxChange(removed: removed == null ? 0 : 1);
   }
 
   Future<VaultDocument> organizeImports(
@@ -219,11 +310,15 @@ extension ImportRepository on VaultRepository {
       for (final row in attachments) {
         _attachmentRows['$doc/${row['id']}'] = row;
       }
+      var removed = 0;
       for (final file in files) {
-        _inboxRows.remove(file.id);
+        if (_inboxRows.remove(file.id) != null) removed++;
       }
       final decoded = _decodeDocument(record, attachments);
-      await _cacheDocumentChange();
+      await Future.wait([
+        _cacheDocumentChange(),
+        _cacheInboxChange(removed: removed),
+      ]);
       return decoded;
     } finally {
       if (_closed) _organizing = null;

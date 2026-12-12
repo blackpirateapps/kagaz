@@ -140,6 +140,7 @@ abstract class VaultDriver extends ChangeNotifier {
   bool get supportsAutoImport => false;
   AutoImportStatus get autoImport => const AutoImportStatus();
   Future<void> refreshInbox({bool more = false}) async {}
+  Future<void> retryInbox() => refreshInbox();
   Future<void> refreshAutoImport() async {}
   Future<void> autoImportAction(
     String command, [

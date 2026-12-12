@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kagaz/vault/api.dart';
 import 'package:kagaz/vault/crypto.dart';
 import 'package:kagaz/vault/driver.dart';
+import 'package:kagaz/vault/import_crypto.dart';
 import 'package:kagaz/vault/mobile_driver.dart';
 import 'package:kagaz/vault/models.dart';
 import 'package:kagaz/vault/platform.dart';
@@ -16,7 +18,9 @@ class _CacheApi extends VaultApi {
 
   final Json vault;
   final documents = <String, Json>{};
-  int listReads = 0;
+  final imports = <Json>[];
+  Json? importKey;
+  int listReads = 0, inboxReads = 0, keyReads = 0;
   bool offline = false;
 
   void _checkOnline() {
@@ -36,8 +40,35 @@ class _CacheApi extends VaultApi {
   Future<Json> json(String method, String route, [Json? payload]) async {
     _checkOnline();
     if (route == 'vault') return vault;
-    if (route.startsWith('imports?'))
-      return {'items': [], 'count': 0, 'next': null};
+    if (route.startsWith('imports?')) {
+      inboxReads++;
+      final index = int.parse(Uri.parse(route).queryParameters['after'] ?? '0');
+      final next = index + 1;
+      return {
+        'items': imports.skip(index).take(1).toList(),
+        'count': imports.length,
+        'next': next < imports.length ? next.toString() : null,
+      };
+    }
+    if (route.startsWith('imports/keys/')) {
+      keyReads++;
+      return {'key': importKey};
+    }
+    if (route.startsWith('imports/') && method == 'PATCH') {
+      final index = imports.indexWhere(
+        (row) => row['id'] == route.split('/').last,
+      );
+      final row = imports[index];
+      return imports[index] = {
+        ...row,
+        'revision': (row['revision'] as int) + 1,
+        'metadata': payload!['metadata'],
+      };
+    }
+    if (route.startsWith('imports/') && method == 'DELETE') {
+      imports.removeWhere((row) => row['id'] == route.split('/').last);
+      return {'deleted': true};
+    }
     if (route == 'auth/signout') return {'signedOut': true};
     if (route == 'documents' && method == 'POST') {
       return documents[payload!['id'] as String] = {...payload, 'revision': 1};
@@ -85,8 +116,9 @@ Future<void> _waitForLists(MobileVault driver) async {
   if (!driver.loading && !driver.inboxLoading) return;
   final done = Completer<void>();
   void listener() {
-    if (!driver.loading && !driver.inboxLoading && !done.isCompleted)
+    if (!driver.loading && !driver.inboxLoading && !done.isCompleted) {
       done.complete();
+    }
   }
 
   driver.addListener(listener);
@@ -198,4 +230,114 @@ void main() {
       expect(await cache.exists(), isFalse);
     },
   );
+
+  test('Inbox restores multiple pages and import keys offline, with edits retained', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'kagaz-inbox-cache',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final device = _CacheDevice(directory);
+    final account = crypto.id(32);
+    final key = crypto.key();
+    addTearDown(key.dispose);
+    const passphrase = 'Synthetic Inbox passphrase';
+    final password = await crypto.passwordEnvelope(
+      passphrase,
+      key,
+      CryptoContext(account),
+      1,
+    );
+    final server = {
+      'account': account,
+      'initialized': true,
+      'password': password.toJson(),
+      'recovery': 'fixture-ciphertext',
+      'revision': 1,
+    };
+    final api = _CacheApi(server);
+    final keyId = crypto.id();
+    final box = crypto.sodium.crypto.box;
+    final pair = box.keyPair();
+    addTearDown(pair.dispose);
+    final privatePair = Uint8List(64)..setAll(0, pair.publicKey);
+    pair.secretKey.runUnlockedSync((bytes) => privatePair.setAll(32, bytes));
+    api.importKey = {
+      'id': keyId,
+      'version': 1,
+      'envelope': crypto.seal(key, privatePair, importKeyAad(account, keyId)),
+    };
+    privatePair.fillRange(0, privatePair.length, 0);
+
+    for (final number in [1, 2]) {
+      final id = crypto.id();
+      final context = ImportContext(account, id, keyId);
+      final fileKey = crypto.key();
+      try {
+        final payload = Uint8List(64)
+          ..setAll(
+            0,
+            crypto.sodium.crypto.genericHash(
+              message: context.aad('import-file-key'),
+              outLen: 32,
+            ),
+          );
+        fileKey.runUnlockedSync((bytes) => payload.setAll(32, bytes));
+        api.imports.add({
+          'id': id,
+          'keyId': keyId,
+          'version': 1,
+          'revision': 1,
+          'finalizedAt': 1000 - number,
+          'sealedKey': encodeBytes(
+            box.seal(message: payload, publicKey: pair.publicKey),
+          ),
+          'metadata': crypto.sealJson(fileKey, {
+            'label': 'Private Inbox file $number',
+            'filename': 'private-$number.pdf',
+            'mime': FileKind.pdf.mime,
+            'size': 512,
+          }, context.aad('import-metadata')),
+        });
+        payload.fillRange(0, payload.length, 0);
+      } finally {
+        fileKey.dispose();
+      }
+    }
+
+    final vault = MobileVault(api, device, crypto);
+    await vault.start();
+    await vault.unlock(passphrase);
+    await _waitForLists(vault);
+    expect(vault.inbox, hasLength(1));
+    expect(vault.hasMoreImports, isTrue);
+    await vault.refreshInbox(more: true);
+    expect(vault.inbox, hasLength(2));
+    expect(vault.hasMoreImports, isFalse);
+    expect(api.inboxReads, 2);
+    expect(api.keyReads, 1);
+    await vault.refreshInbox();
+    expect(vault.inbox, hasLength(2));
+    expect(api.inboxReads, 4);
+
+    await vault.renameInbox(vault.inbox.last, 'Renamed private file');
+    await vault.deleteInbox(vault.inbox.first);
+    final remaining = vault.inbox.single.id;
+    vault.dispose();
+    final cache = File('${directory.path}/$account/list-cache/inbox-v1');
+    final packed = await cache.readAsString();
+    expect(packed, isNot(contains(remaining)));
+    expect(packed, isNot(contains('Renamed private file')));
+
+    final offlineApi = _CacheApi(server)..offline = true;
+    final restarted = MobileVault(offlineApi, device, crypto);
+    addTearDown(restarted.dispose);
+    await restarted.start();
+    await restarted.unlock(passphrase);
+    await _waitForLists(restarted);
+    expect(restarted.inbox.single.id, remaining);
+    expect(restarted.inbox.single.attachment.label, 'Renamed private file');
+    expect(restarted.inboxCount, 1);
+    expect(offlineApi.inboxReads, 0);
+    expect(offlineApi.keyReads, 0);
+  });
 }

@@ -110,3 +110,9 @@ Verify copying into another app and uploading a JPEG and a PNG from the Android 
 - The device restores the latest document and attachment metadata after unlock from an authenticated, account-bound snapshot. Fresh snapshots can skip the document list request for one minute. Pull to refresh still syncs with the service. A previously signed-in device can unlock and read its saved list when the Worker is unreachable.
 - The cache contains encrypted metadata and is cleared on sign-out. Lock clears the unlocked key and list from memory. The protected account state holds the passphrase envelope for offline unlock.
 - All 39 Flutter tests passed, including offline cold start, lock and reopen without a list request, wrong-key rejection, deletion persistence, and sign-out cleanup. Verify device storage and offline reopening with a signed build.
+
+## Encrypted Inbox cache and continuous scrolling
+
+- The Inbox requests another page as the reader approaches the end. Date headers and file rows are built as they scroll into view. Refresh preserves the loaded depth, and upload notifications trigger a refresh when they are newer than the cached list.
+- Previously fetched Inbox pages, cursors, and wrapped import keys use an authenticated local snapshot. Lock clears the in-memory Inbox. Unlock restores its saved pages, including when offline. Rename, delete, and organize update the cached lists.
+- All 41 Flutter tests passed, including automatic pagination, offline Inbox reopening with cached import keys, preserving loaded pages on refresh, and persisting rename and delete. Flutter analysis completed with informational lints. The signed Android workflow and physical-device acceptance remain to be verified after push.

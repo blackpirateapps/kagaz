@@ -58,6 +58,7 @@ class MobileVault extends VaultDriver {
   String? _inboxCursor, _inboxError;
   Future<void>? _inboxRequest;
   int _inboxChanges = 0;
+  bool _inboxErrorOnMore = false, _inboxRefreshQueued = false;
 
   @override
   List<InboxFile> get inbox => List.unmodifiable(_inbox);
@@ -481,7 +482,7 @@ class MobileVault extends VaultDriver {
     _loading = true;
     notifyListeners();
     unawaited(_afterUnlock());
-    unawaited(refreshInbox());
+    unawaited(_refreshInbox(restore: true));
     if (supportsAutoImport) unawaited(_activateAutoImport());
   }
 
@@ -776,6 +777,8 @@ class MobileVault extends VaultDriver {
     _inboxCount = 0;
     _inboxCursor = null;
     _inboxError = null;
+    _inboxErrorOnMore = false;
+    _inboxRefreshQueued = false;
     _inboxRequest = null;
     _auto = const AutoImportStatus();
     _autoSnapshot = null;
@@ -1078,7 +1081,18 @@ class MobileVault extends VaultDriver {
     _auto = next;
     _autoSnapshot = encoding;
     notifyListeners();
-    if (changedUpload) unawaited(refreshInbox());
+    if (changedUpload && next.lastUpload != null) {
+      unawaited(_refreshInboxAfterUpload(next.lastUpload!));
+    }
+  }
+
+  Future<void> _refreshInboxAfterUpload(DateTime upload) async {
+    final repo = _repository;
+    if (repo == null) return;
+    await _inboxRequest;
+    if (_repository == repo && repo.inboxNeedsRefreshAfter(upload)) {
+      await refreshInbox();
+    }
   }
 
   @override
@@ -1172,39 +1186,83 @@ class MobileVault extends VaultDriver {
   });
 
   @override
-  Future<void> refreshInbox({bool more = false}) {
+  Future<void> refreshInbox({bool more = false}) => _refreshInbox(more: more);
+
+  @override
+  Future<void> retryInbox() => refreshInbox(more: _inboxErrorOnMore);
+
+  Future<void> _refreshInbox({bool more = false, bool restore = false}) {
     final repo = _repository;
     if (repo == null || (more && _inboxCursor == null)) return Future.value();
-    if (_inboxRequest case final request?) return request;
-    final request = _readInbox(repo, more);
+    if (_inboxRequest case final request?) {
+      if (more || restore) return request;
+      _inboxRefreshQueued = true;
+      return request.then((_) async {
+        if (_repository == repo) await _inboxRequest;
+      });
+    }
+    final request = Future<void>.microtask(
+      () => _readInbox(repo, more, restore),
+    );
     _inboxRequest = request;
     notifyListeners();
     return request;
   }
 
-  Future<void> _readInbox(VaultRepository repo, bool more) async {
+  void _showInbox(InboxPage page, {bool more = false}) {
+    final files = {
+      if (more)
+        for (final file in _inbox) file.id: file,
+      for (final file in page.files) file.id: file,
+    };
+    _inbox = files.values.toList();
+    _inboxCount = page.count;
+    _inboxCursor = page.next;
+  }
+
+  Future<void> _readInbox(VaultRepository repo, bool more, bool restore) async {
+    if (_repository != repo) return;
     final capturedChanges = _inboxChanges;
     try {
+      if (restore) {
+        final cached = await repo.restoreInbox();
+        if (_repository != repo || _inboxChanges != capturedChanges) return;
+        if (cached != null) {
+          _showInbox(cached);
+          notifyListeners();
+          if (repo.inboxCacheFresh) return;
+        }
+      }
       final page = await _guard(
-        () => repo.inboxPage(more ? _inboxCursor : null),
+        () => repo.inboxPage(
+          after: more ? _inboxCursor : null,
+          minimum: more ? 0 : _inbox.length,
+        ),
       );
-      if (_repository != repo || _inboxChanges != capturedChanges) return;
-      final files = {
-        if (more)
-          for (final file in _inbox) file.id: file,
-        for (final file in page.files) file.id: file,
-      };
-      _inbox = files.values.toList();
-      _inboxCount = page.count;
-      _inboxCursor = page.next;
+      if (_repository != repo ||
+          _inboxChanges != capturedChanges ||
+          page == null) {
+        return;
+      }
+      _showInbox(page, more: more);
       _inboxError = null;
+      _inboxErrorOnMore = false;
     } on VaultException catch (error) {
-      if (_repository == repo) _inboxError = error.message;
+      if (_repository == repo) {
+        _inboxError = error.message;
+        _inboxErrorOnMore = more;
+      }
     } finally {
       if (_repository == repo) {
+        final refreshAgain =
+            _inboxRefreshQueued || _inboxChanges != capturedChanges;
+        _inboxRefreshQueued = false;
         _inboxRequest = null;
-        notifyListeners();
-        if (_inboxChanges != capturedChanges) unawaited(refreshInbox());
+        if (refreshAgain) {
+          unawaited(refreshInbox());
+        } else {
+          notifyListeners();
+        }
       }
     }
   }

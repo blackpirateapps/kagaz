@@ -39,6 +39,7 @@ class _InboxScreenState extends State<InboxScreen> {
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(_loadAhead);
     _watchStatus();
   }
 
@@ -46,6 +47,21 @@ class _InboxScreenState extends State<InboxScreen> {
   void didUpdateWidget(covariant InboxScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.active != widget.active) _watchStatus();
+  }
+
+  void _loadAhead() {
+    if (!mounted ||
+        !widget.active ||
+        !_scroll.hasClients ||
+        driver.inboxLoading ||
+        !driver.hasMoreImports ||
+        driver.inboxError != null) {
+      return;
+    }
+    final position = _scroll.position;
+    if (position.hasContentDimensions && position.extentAfter < 800) {
+      unawaited(driver.refreshInbox(more: true));
+    }
   }
 
   void _watchStatus() {
@@ -217,6 +233,20 @@ class _InboxScreenState extends State<InboxScreen> {
         final local = file.importedAt.toLocal();
         (groups[DateTime(local.year, local.month, local.day)] ??= []).add(file);
       }
+      final entries = <Object>[
+        for (final entry in groups.entries) ...[
+          entry.key,
+          for (final (index, file) in entry.value.indexed)
+            (
+              file: file,
+              first: index == 0,
+              last: index == entry.value.length - 1,
+            ),
+        ],
+      ];
+      if (widget.active && driver.hasMoreImports && !driver.inboxLoading) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _loadAhead());
+      }
       return ColoredBox(
         color: p.canvas,
         child: SafeArea(
@@ -363,7 +393,7 @@ class _InboxScreenState extends State<InboxScreen> {
                             ErrorText(message),
                             if (driver.inboxError != null)
                               CupertinoButton(
-                                onPressed: driver.refreshInbox,
+                                onPressed: driver.retryInbox,
                                 child: const Text('Retry'),
                               ),
                           ],
@@ -381,40 +411,78 @@ class _InboxScreenState extends State<InboxScreen> {
                                 icon: CupertinoIcons.tray,
                               ),
                             ),
-                          for (final entry in groups.entries) ...[
-                            const SizedBox(height: 18),
-                            SectionTitle(_day(context, entry.key)),
-                            const SizedBox(height: 7),
-                            Group(
-                              indent: 14,
+                        ],
+                      ),
+                    ),
+                    SliverPadding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      sliver: SliverList.builder(
+                        itemCount: entries.length,
+                        itemBuilder: (context, index) {
+                          final entry = entries[index];
+                          if (entry is DateTime) {
+                            return Padding(
+                              padding: EdgeInsets.only(
+                                top: index == 0 ? 2 : 18,
+                                bottom: 7,
+                              ),
+                              child: SectionTitle(_day(context, entry)),
+                            );
+                          }
+                          final (:file, :first, :last) =
+                              entry
+                                  as ({InboxFile file, bool first, bool last});
+                          return DecoratedBox(
+                            key: ValueKey(file.id),
+                            decoration: BoxDecoration(
+                              color: p.surface,
+                              borderRadius: BorderRadius.vertical(
+                                top: first
+                                    ? const Radius.circular(14)
+                                    : Radius.zero,
+                                bottom: last
+                                    ? const Radius.circular(14)
+                                    : Radius.zero,
+                              ),
+                            ),
+                            child: Column(
                               children: [
-                                for (final file in entry.value)
-                                  _InboxRow(
-                                    file: file,
-                                    selecting: _selecting,
-                                    selected: _selected.contains(file.id),
-                                    onTap: _busy
-                                        ? null
-                                        : () => _selecting
-                                              ? _toggle(file)
-                                              : _preview(file),
-                                    onLongPress: _busy
-                                        ? null
-                                        : () => _toggle(file),
+                                _InboxRow(
+                                  file: file,
+                                  selecting: _selecting,
+                                  selected: _selected.contains(file.id),
+                                  onTap: _busy
+                                      ? null
+                                      : () => _selecting
+                                            ? _toggle(file)
+                                            : _preview(file),
+                                  onLongPress: _busy
+                                      ? null
+                                      : () => _toggle(file),
+                                ),
+                                if (!last)
+                                  Container(
+                                    margin: const EdgeInsets.only(
+                                      left: 14,
+                                      right: 12,
+                                    ),
+                                    height:
+                                        1 /
+                                        MediaQuery.devicePixelRatioOf(context),
+                                    color: p.separator,
                                   ),
                               ],
                             ),
-                          ],
-                          if (driver.hasMoreImports)
-                            CupertinoButton(
-                              onPressed: driver.inboxLoading
-                                  ? null
-                                  : () => driver.refreshInbox(more: true),
-                              child: driver.inboxLoading
-                                  ? const CupertinoActivityIndicator()
-                                  : const Text('Load more'),
-                            ),
-                        ],
+                          );
+                        },
+                      ),
+                    ),
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: driver.hasMoreImports && driver.inboxLoading
+                            ? const Center(child: CupertinoActivityIndicator())
+                            : null,
                       ),
                     ),
                   ],
@@ -426,7 +494,9 @@ class _InboxScreenState extends State<InboxScreen> {
                   child: SizedBox(
                     width: double.infinity,
                     child: CupertinoButton.filled(
-                      foregroundColor: p.dark ? p.canvas : CupertinoColors.white,
+                      foregroundColor: p.dark
+                          ? p.canvas
+                          : CupertinoColors.white,
                       borderRadius: BorderRadius.circular(17),
                       minimumSize: const Size.fromHeight(50),
                       padding: const EdgeInsets.symmetric(
