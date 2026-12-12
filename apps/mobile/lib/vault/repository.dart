@@ -235,11 +235,10 @@ class VaultRepository {
   }
 
   Attachment _attachmentFromMetadata(String id, int revision, Json metadata) {
-    final kind = FileKind.values.firstWhere(
-      (kind) => kind.mime == metadata['mime'],
-    );
-    final dimensions = switch ((kind, metadata['width'], metadata['height'])) {
-      (FileKind.jpeg || FileKind.png, final int width, final int height)
+    final mime = metadata['mime'] as String;
+    final kind = FileKind.fromMime(mime);
+    final dimensions = switch ((kind.isImage, metadata['width'], metadata['height'])) {
+      (true, final int width, final int height)
           when width > 0 && height > 0 =>
         (width: width, height: height),
       _ => null,
@@ -249,6 +248,7 @@ class VaultRepository {
       label: metadata['label'] as String,
       filename: metadata['filename'] as String,
       kind: kind,
+      mime: mime,
       size: metadata['size'] as int,
       dimensions: dimensions,
       revision: revision,
@@ -411,6 +411,7 @@ class VaultRepository {
         label: label,
         filename: safeFilename(selected.name, selected.kind),
         kind: selected.kind,
+        mime: selected.mime,
         size: selected.size,
         dimensions: selected.dimensions,
       );
@@ -590,6 +591,7 @@ class VaultRepository {
       label: label,
       filename: attachment.filename,
       kind: attachment.kind,
+      mime: attachment.mime,
       size: attachment.size,
       dimensions: attachment.dimensions,
       revision: attachment.revision,

@@ -474,7 +474,8 @@ class VaultCrypto {
       if (!ended || await input.read(1, allowEnd: true) != null) {
         throw const FormatException('Missing final tag or trailing data');
       }
-      if (FileKind.detect(head.takeBytes()) != attachment.kind) {
+      if (attachment.kind.hasKnownSignature &&
+          FileKind.detect(head.takeBytes()) != attachment.kind) {
         throw const FormatException('Attachment type disagrees with metadata');
       }
       checkOpen();

@@ -137,14 +137,27 @@ class VaultField {
 enum FileKind {
   pdf('PDF', 'application/pdf', 'pdf'),
   jpeg('JPG', 'image/jpeg', 'jpg'),
-  png('PNG', 'image/png', 'png');
+  png('PNG', 'image/png', 'png'),
+  image('Image', 'image/unknown', 'img'),
+  other('File', 'application/octet-stream', 'bin');
 
   const FileKind(this.label, this.mime, this.extension);
   final String label;
   final String mime;
   final String extension;
 
-  static FileKind detect(Uint8List bytes) {
+  bool get isImage => mime.startsWith('image/');
+  bool get hasKnownSignature => this == pdf || this == jpeg || this == png;
+
+  static FileKind fromMime(String mime) {
+    final type = mime.split(';').first.trim().toLowerCase();
+    for (final kind in values) {
+      if (kind.mime == type) return kind;
+    }
+    return type.startsWith('image/') ? image : other;
+  }
+
+  static FileKind? detect(Uint8List bytes) {
     bool starts(List<int> prefix) =>
         bytes.length >= prefix.length &&
         Iterable<int>.generate(prefix.length)
@@ -152,7 +165,7 @@ enum FileKind {
     if (starts([37, 80, 68, 70, 45])) return pdf;
     if (starts([255, 216, 255])) return jpeg;
     if (starts([137, 80, 78, 71, 13, 10, 26, 10])) return png;
-    throw const VaultException('Choose a PDF, JPEG, or PNG file.');
+    return null;
   }
 }
 
@@ -184,8 +197,9 @@ class Attachment {
     required this.kind,
     required this.size,
     this.dimensions,
+    String? mime,
     this.revision = 1,
-  });
+  }) : _mime = mime;
   final String id;
   final String label;
   final String filename;
@@ -193,12 +207,14 @@ class Attachment {
   final int size;
   final ImageDimensions? dimensions;
   final int revision;
+  final String? _mime;
+  String get mime => _mime ?? kind.mime;
   String get subtitle => attachmentSubtitle(kind, size, dimensions);
 
   Map<String, Object> content() => {
     'label': label,
     'filename': filename,
-    'mime': kind.mime,
+    'mime': mime,
     'size': size,
     if (dimensions case final image?) ...{
       'width': image.width,

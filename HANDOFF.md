@@ -116,3 +116,8 @@ Verify copying into another app and uploading a JPEG and a PNG from the Android 
 - The Inbox requests another page as the reader approaches the end. Date headers and file rows are built as they scroll into view. Refresh preserves the loaded depth, and upload notifications trigger a refresh when they are newer than the cached list.
 - Previously fetched Inbox pages, cursors, and wrapped import keys use an authenticated local snapshot. Lock clears the in-memory Inbox. Unlock restores its saved pages, including when offline. Rename, delete, and organize update the cached lists.
 - All 41 Flutter tests passed, including automatic pagination, offline Inbox reopening with cached import keys, preserving loaded pages on refresh, and persisting rename and delete. Flutter analysis completed with informational lints. The signed Android workflow and physical-device acceptance remain to be verified after push.
+
+## Attachment file filters
+
+- Details shows PDF, Images, and Other pills when at least two of those categories are present. Tap a selected pill again to show all files. Classification accepts any image MIME type and preserves unfamiliar MIME types as Other. Manual file selection accepts PDFs, images, and other files. The existing watched-folder import format support is unchanged.
+- Added Flutter coverage for immediate filtering and single-type visibility. `git diff --check` passed. Local Flutter verification requires the repository's Flutter 3.50.3 SDK. Verify picker MIME handling on a signed Android build and on iOS.

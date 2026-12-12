@@ -13,12 +13,33 @@ import 'design.dart';
 import 'document_editor.dart';
 
 IconTile fileIcon(FileKind kind, {bool selection = false}) => IconTile(
-  kind == FileKind.pdf ? CupertinoIcons.doc_text : CupertinoIcons.photo,
-  kind == FileKind.pdf
-      ? (selection ? TileTone.violet : TileTone.red)
-      : TileTone.blue,
+  switch (kind) {
+    FileKind.pdf => CupertinoIcons.doc_text,
+    FileKind.other => CupertinoIcons.doc,
+    _ => CupertinoIcons.photo,
+  },
+  switch (kind) {
+    FileKind.pdf => selection ? TileTone.violet : TileTone.red,
+    FileKind.other => TileTone.orange,
+    _ => TileTone.blue,
+  },
   size: 45,
 );
+
+enum _FileFilter {
+  pdf('PDF'),
+  images('Images'),
+  other('Other');
+
+  const _FileFilter(this.label);
+  final String label;
+
+  static _FileFilter fromKind(FileKind kind) => switch (kind) {
+    FileKind.pdf => pdf,
+    FileKind.other => other,
+    _ => images,
+  };
+}
 
 enum _DocumentSort {
   titleAscending('Title A–Z'),
@@ -498,6 +519,7 @@ class DocumentDetails extends StatefulWidget {
 class _DocumentDetailsState extends State<DocumentDetails>
     with WidgetsBindingObserver {
   final _revealed = <int>{};
+  _FileFilter? _fileFilter;
   String? _error;
   String? _copyStatus;
   Timer? _copyTimer;
@@ -684,6 +706,16 @@ class _DocumentDetailsState extends State<DocumentDetails>
           .firstOrNull;
       final p = Palette(context);
       final icon = doc == null ? null : recordIcon(doc.style, doc.icon);
+      final fileTypes = {
+        for (final file in doc?.attachments ?? const <Attachment>[])
+          _FileFilter.fromKind(file.kind),
+      };
+      final filter = fileTypes.length > 1 && fileTypes.contains(_fileFilter)
+          ? _fileFilter
+          : null;
+      final matching = doc?.attachments.where(
+        (file) => filter == null || _FileFilter.fromKind(file.kind) == filter,
+      );
       return CupertinoPageScaffold(
         backgroundColor: p.canvas,
         navigationBar: CupertinoNavigationBar(
@@ -815,17 +847,42 @@ class _DocumentDetailsState extends State<DocumentDetails>
                             padding: EdgeInsets.only(bottom: 8),
                             child: CupertinoActivityIndicator(),
                           ),
+                        if (fileTypes.length > 1)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Wrap(
+                              spacing: 8,
+                              children: [
+                                for (final type in _FileFilter.values)
+                                  if (fileTypes.contains(type))
+                                    Semantics(
+                                      selected: filter == type,
+                                      child: CupertinoButton(
+                                        borderRadius: BorderRadius.circular(30),
+                                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                                        color: filter == type ? p.blue : p.input,
+                                        foregroundColor: filter == type
+                                            ? CupertinoColors.white : p.label,
+                                        onPressed: () => setState(() {
+                                          _fileFilter = filter == type ? null : type;
+                                        }),
+                                        child: Text(type.label),
+                                      ),
+                                    ),
+                              ],
+                            ),
+                          ),
                         Group(
                           indent: 65,
                           children: [
                             if (doc.attachments.isEmpty)
                               const Notice(
                                 'No attachments yet',
-                                'Use Add to choose a PDF, JPEG, or PNG.',
+                                'Use Add to choose a file.',
                                 icon: CupertinoIcons.paperclip,
                               )
                             else
-                              for (final attachment in doc.attachments)
+                              for (final attachment in matching!)
                                 VaultRow(
                                   title: attachment.label,
                                   subtitle: attachment.subtitle,
@@ -1882,6 +1939,13 @@ class _AttachmentPreviewState extends State<AttachmentPreview> {
                             ),
                       ),
                       passwordProvider: () async => null,
+                    )
+                  : !_attachment.kind.isImage
+                  ? const Center(
+                      child: Notice(
+                        'Preview unavailable',
+                        'Use the attachment actions to export this file.',
+                      ),
                     )
                   : InteractiveViewer(
                       child: Center(

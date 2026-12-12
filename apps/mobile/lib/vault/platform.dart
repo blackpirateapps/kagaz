@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:mime/mime.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -142,26 +143,14 @@ class DeviceServices {
   Future<SelectedAttachment?> pick() async {
     try {
       if (Platform.isAndroid) return await _pickAndroid();
-      const types = XTypeGroup(
-        label: 'Documents and images',
-        extensions: ['pdf', 'jpg', 'jpeg', 'png'],
-        uniformTypeIdentifiers: ['com.adobe.pdf', 'public.jpeg', 'public.png'],
-      );
-      final file = await openFile(acceptedTypeGroups: [types]);
+      final file = await openFile();
       if (file == null) return null;
       final length = _size(await file.length());
-      final kind = FileKind.detect(
-        await file
-            .openRead(0, length < 8 ? length : 8)
-            .first
-            .then(Uint8List.fromList),
+      final header = Uint8List.fromList(
+        await file.openRead(0, length < 512 ? length : 512)
+            .expand((chunk) => chunk).toList(),
       );
-      return await SelectedAttachment.inspect(
-        file.name,
-        kind,
-        length,
-        file.openRead,
-      );
+      return await _inspect(file.name, file.mimeType, header, length, file.openRead);
     } on VaultException {
       rethrow;
     } on Exception {
@@ -181,13 +170,30 @@ class DeviceServices {
       throw const VaultException(
         'The selected file could not be read. Choose it again.',
       );
-    final kind = FileKind.detect(header);
-    return SelectedAttachment.inspect(
+    return _inspect(
       file['name'] as String,
-      kind,
+      file['mime'] as String?,
+      header,
       length,
       () => _read(token),
     );
+  }
+
+  static Future<SelectedAttachment> _inspect(
+    String name, String? declaredMime, Uint8List header, int length,
+    Stream<List<int>> Function() open,
+  ) {
+    final signature = FileKind.detect(header);
+    final provided = declaredMime?.split(';').first.trim().toLowerCase();
+    final inferred = lookupMimeType(name, headerBytes: header);
+    final mime = signature?.mime ??
+        (provided == null || provided == FileKind.other.mime ? inferred : provided) ??
+        FileKind.other.mime;
+    final kind = FileKind.fromMime(mime);
+    if (kind.hasKnownSignature && signature != kind) {
+      throw const VaultException('The file does not match its declared format.');
+    }
+    return SelectedAttachment.inspect(name, kind, length, open, mime: mime);
   }
 
   static int _size(int value) {
@@ -231,7 +237,7 @@ class DeviceServices {
   Future<void> share(File file, Attachment attachment, Rect? origin) async {
     await SharePlus.instance.share(
       ShareParams(
-        files: [XFile(file.path, mimeType: attachment.kind.mime)],
+        files: [XFile(file.path, mimeType: attachment.mime)],
         sharePositionOrigin: origin ?? const Rect.fromLTWH(1, 1, 1, 1),
         fileNameOverrides: [safeFilename(attachment.filename, attachment.kind)],
       ),

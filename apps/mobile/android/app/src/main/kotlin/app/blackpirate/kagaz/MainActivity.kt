@@ -59,7 +59,7 @@ class MainActivity : FlutterFragmentActivity() {
                         val token = call.arguments as? String
                         val value: Any? = when (call.method) {
                             "header" -> open(token).use { input ->
-                                val bytes = ByteArray(8)
+                                val bytes = ByteArray(512)
                                 var count = 0
                                 while (count < bytes.size) {
                                     val read = input.read(bytes, count, bytes.size - count)
@@ -112,7 +112,6 @@ class MainActivity : FlutterFragmentActivity() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
-            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf", "image/jpeg", "image/png"))
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         try {
@@ -160,8 +159,9 @@ class MainActivity : FlutterFragmentActivity() {
                 closeReader()
                 val token = UUID.randomUUID().toString()
                 selection = token to uri
+                val mime = contentResolver.getType(uri)
                 runOnUiThread {
-                    result.success(mapOf("id" to token, "name" to (record?.first ?: "Attachment"), "size" to size))
+                    result.success(mapOf("id" to token, "name" to (record?.first ?: "Attachment"), "size" to size, "mime" to mime))
                 }
             } catch (_: Exception) {
                 runOnUiThread { result.error("file_unavailable", "Choose the file again.", null) }

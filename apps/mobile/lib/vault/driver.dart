@@ -20,21 +20,25 @@ class SelectedAttachment {
     this.size,
     this.open, {
     this.dimensions,
-  });
+    String? mime,
+  }) : _mime = mime;
   final String name;
   final FileKind kind;
   final int size;
   final Stream<List<int>> Function() open;
   final ImageDimensions? dimensions;
+  final String? _mime;
+  String get mime => _mime ?? kind.mime;
   String get subtitle => attachmentSubtitle(kind, size, dimensions);
 
   static Future<SelectedAttachment> inspect(
     String name,
     FileKind kind,
     int size,
-    Stream<List<int>> Function() open,
-  ) async {
-    if (kind == FileKind.pdf) return SelectedAttachment(name, kind, size, open);
+    Stream<List<int>> Function() open, {
+    String? mime,
+  }) async {
+    if (!kind.isImage) return SelectedAttachment(name, kind, size, open, mime: mime);
 
     final bytes = BytesBuilder(copy: false);
     await for (final chunk in open()) {
@@ -60,7 +64,7 @@ class SelectedAttachment {
     } finally {
       buffer.dispose();
     }
-    return SelectedAttachment(name, kind, size, open, dimensions: dimensions);
+    return SelectedAttachment(name, kind, size, open, dimensions: dimensions, mime: mime);
   }
 }
 

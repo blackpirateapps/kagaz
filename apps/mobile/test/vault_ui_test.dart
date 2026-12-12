@@ -532,6 +532,56 @@ void main() {
     expect(find.text('Aadhaar Card'), findsNothing);
   });
 
+  testWidgets('attachment types filter immediately and hide for one type', (
+    tester,
+  ) async {
+    final vault = _SyntheticVault().._docs.add(VaultDocument(
+      id: 'mixed',
+      title: 'Mixed Formats',
+      category: Category.other,
+      style: RecordStyle.blank,
+      attachments: [
+        _SyntheticVault._file('1', 'Portable document', FileKind.pdf, 1024),
+        for (final (id, label, mime) in [
+          ('2', 'Camera image', 'image/heic'),
+          ('3', 'Vector image', 'image/svg+xml'),
+          ('4', 'Spreadsheet', 'text/csv'),
+        ])
+          Attachment(
+            id: id,
+            label: label,
+            filename: label,
+            kind: FileKind.fromMime(mime),
+            mime: mime,
+            size: 1024,
+          ),
+      ],
+    ));
+    await _show(tester, vault);
+    await _tapText(tester, 'Aadhaar Card');
+    await _tapText(tester, 'Images');
+    expect(find.text('Front scan'), findsOneWidget);
+    expect(find.text('e-Aadhaar'), findsNothing);
+    await _tapText(tester, 'PDF');
+    expect(find.text('Front scan'), findsNothing);
+    expect(find.text('e-Aadhaar'), findsOneWidget);
+    await _tapText(tester, 'PDF');
+    expect(find.text('Front scan'), findsOneWidget);
+    await _tapText(tester, 'Vault');
+    await _tapText(tester, 'Scanned Signature');
+    expect(find.text('Images'), findsNothing);
+    expect(find.text('PDF'), findsNothing);
+    await _tapText(tester, 'Vault');
+    await _tapText(tester, 'Mixed Formats');
+    await _tapText(tester, 'Images');
+    expect(find.text('Camera image'), findsOneWidget);
+    expect(find.text('Vector image'), findsOneWidget);
+    expect(find.text('Spreadsheet'), findsNothing);
+    await _tapText(tester, 'Other');
+    expect(find.text('Camera image'), findsNothing);
+    expect(find.text('Spreadsheet'), findsOneWidget);
+  });
+
   testWidgets('sort changes order and attachment filters combine with search', (tester) async {
     final vault = _SyntheticVault().._docs.add(const VaultDocument(
       id: 'blank',
