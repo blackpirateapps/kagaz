@@ -235,6 +235,8 @@ class VaultDocument {
     this.notes = '',
     this.attachments = const [],
     this.order = const [],
+    this.attachmentSections = const [],
+    this.attachmentSectionById = const {},
     this.revision = 0,
   });
   final String id;
@@ -247,6 +249,8 @@ class VaultDocument {
   final String notes;
   final List<Attachment> attachments;
   final List<String> order;
+  final List<String> attachmentSections;
+  final Map<String, String> attachmentSectionById;
   final int revision;
 
   Map<String, Object> content() => {
@@ -258,6 +262,9 @@ class VaultDocument {
     'tags': tags,
     'notes': notes,
     'order': order,
+    if (attachmentSections.isNotEmpty) 'attachmentSections': attachmentSections,
+    if (attachmentSectionById.isNotEmpty)
+      'attachmentSectionById': attachmentSectionById,
   };
 }
 

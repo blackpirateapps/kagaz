@@ -121,3 +121,9 @@ Verify copying into another app and uploading a JPEG and a PNG from the Android 
 
 - Details shows PDF, Images, and Other pills when at least two of those categories are present. Tap a selected pill again to show all files. Classification accepts any image MIME type and preserves unfamiliar MIME types as Other. Manual file selection accepts PDFs, images, and other files. The existing watched-folder import format support is unchanged.
 - Added Flutter coverage for immediate filtering and single-type visibility. `git diff --check` passed. Local Flutter verification requires the repository's Flutter 3.50.3 SDK. Verify picker MIME handling on a signed Android build and on iOS.
+
+## Attachment sections
+
+- **Details → Manage Sections** creates and renames sections, assigns attachments, and removes sections. Removing a section moves its files to Unfiled. **Jump to Section** scrolls to a section within Details.
+- Section names and assignments live in encrypted document details and use the document revision check. Older documents open with their flat attachment list. Details editing, property changes, reordering, and Inbox organization preserve sections.
+- Added a Flutter widget test for creating a section, assigning a file, and jumping to it. `git diff --check` passed. Run the Flutter suite with 3.50.3 and verify section navigation on signed devices.

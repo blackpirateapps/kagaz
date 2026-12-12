@@ -1001,6 +1001,12 @@ class MobileVault extends VaultDriver {
         order: doc.order,
         revision: doc.revision,
         attachments: ordered,
+        attachmentSections: doc.attachmentSections,
+        attachmentSectionById: {
+          for (final file in ordered)
+            if (doc.attachmentSectionById[file.id] case final section?)
+              file.id: section,
+        },
       ),
     );
   }

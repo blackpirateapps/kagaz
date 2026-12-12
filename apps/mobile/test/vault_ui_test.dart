@@ -147,6 +147,8 @@ class _SyntheticVault extends VaultDriver {
       notes: document.notes,
       attachments: latest.attachments,
       order: document.order,
+      attachmentSections: document.attachmentSections,
+      attachmentSectionById: document.attachmentSectionById,
       revision: document.revision + 1,
     );
     notifyListeners();
@@ -580,6 +582,33 @@ void main() {
     await _tapText(tester, 'Other');
     expect(find.text('Camera image'), findsNothing);
     expect(find.text('Spreadsheet'), findsOneWidget);
+  });
+
+  testWidgets('create a section, assign an attachment, and jump to it', (tester) async {
+    final vault = _SyntheticVault();
+    await _show(tester, vault);
+    await _tapText(tester, 'Aadhaar Card');
+    await _tapText(tester, 'Manage Sections');
+    await _tapText(tester, 'Add Section');
+    await tester.enterText(find.byType(CupertinoTextField), 'Certificate');
+    await tester.pumpAndSettle();
+    await _tapText(tester, 'Done');
+    await _tapText(tester, 'e-Aadhaar');
+    await tester.tap(find.descendant(
+      of: find.byType(CupertinoActionSheet),
+      matching: find.text('Certificate'),
+    ));
+    await tester.pumpAndSettle();
+    await _tapText(tester, 'Save');
+    expect(vault.documents.first.attachmentSectionById, {'1': 'Certificate'});
+    await _tapText(tester, 'Jump to Section');
+    await tester.tap(find.descendant(
+      of: find.byType(CupertinoActionSheet),
+      matching: find.text('Certificate'),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('e-Aadhaar').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('sort changes order and attachment filters combine with search', (tester) async {

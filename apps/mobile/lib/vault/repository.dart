@@ -190,6 +190,8 @@ class VaultRepository {
         context.aad('document-details'),
       );
       final order = (details['order'] as List).cast<String>();
+      final sections = (details['attachmentSections'] as List?)?.whereType<String>().toSet() ?? <String>{};
+      final assignments = details['attachmentSectionById'] as Map? ?? {};
       final decoded = <String, Attachment>{
         for (final attachment in attachments)
           attachment['id'] as String: _decodeAttachment(id, key, attachment),
@@ -216,6 +218,12 @@ class VaultRepository {
         notes: details['notes'] as String,
         order: order,
         attachments: sorted,
+        attachmentSections: sections.toList(),
+        attachmentSectionById: {
+          for (final file in sorted)
+            if (assignments[file.id] case final String section)
+              if (sections.contains(section)) file.id: section,
+        },
         revision: row['revision'] as int,
       );
     } finally {

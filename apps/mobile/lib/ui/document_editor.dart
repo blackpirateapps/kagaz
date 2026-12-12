@@ -162,6 +162,8 @@ class _DocumentEditorState extends State<DocumentEditor>
           notes: _version.notes,
           attachments: _version.attachments,
           order: _version.order,
+          attachmentSections: _version.attachmentSections,
+          attachmentSectionById: _version.attachmentSectionById,
           revision: _version.revision,
         ),
       );
