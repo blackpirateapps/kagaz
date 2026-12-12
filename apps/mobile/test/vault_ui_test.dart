@@ -493,6 +493,30 @@ void main() {
     expect(find.text('Aadhaar Card'), findsNothing);
   });
 
+  testWidgets('sort changes order and attachment filters combine with search', (tester) async {
+    final vault = _SyntheticVault().._docs.add(const VaultDocument(
+      id: 'blank',
+      title: 'Blank Receipt',
+      category: Category.other,
+      style: RecordStyle.blank,
+    ));
+    await _show(tester, vault);
+    expect(tester.getTopLeft(find.text('Aadhaar Card')).dy,
+        lessThan(tester.getTopLeft(find.text('Blank Receipt')).dy));
+    await _tapText(tester, 'Sort');
+    await _tapText(tester, 'Title Z–A');
+    expect(tester.getTopLeft(find.text('Blank Receipt')).dy,
+        lessThan(tester.getTopLeft(find.text('Aadhaar Card')).dy));
+    await _tapText(tester, 'Filter');
+    await _tapText(tester, 'Without attachments');
+    await _tapText(tester, 'Apply');
+    expect(find.text('Blank Receipt'), findsOneWidget);
+    expect(find.text('Aadhaar Card'), findsNothing);
+    await tester.enterText(find.byType(CupertinoSearchTextField), 'aadhaar');
+    await tester.pumpAndSettle();
+    expect(find.text('No matching documents'), findsOneWidget);
+  });
+
   testWidgets('tapping visible detail values copies their exact text', (
     tester,
   ) async {
@@ -866,6 +890,8 @@ void main() {
     (tester) async {
       final vault = _SyntheticVault()..appearance = Appearance.dark;
       await _show(tester, vault, size: const Size(320, 600));
+      await tester.ensureVisible(find.text('PAN Card'));
+      await tester.pumpAndSettle();
       await _openEditor(tester, 'PAN Card');
       tester.platformDispatcher.textScaleFactorTestValue = 2;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
@@ -944,7 +970,11 @@ void main() {
       final vault = _ImportVault();
       final semantics = tester.ensureSemantics();
       await _show(tester, vault);
+      await _tapText(tester, 'Filter');
       await _tapText(tester, 'Forms');
+      await _tapText(tester, 'Apply');
+      expect(find.text('Application Form'), findsOneWidget);
+      expect(find.text('Aadhaar Card'), findsNothing);
       expect(find.text('3 files to organize'), findsOneWidget);
       await _tapText(tester, '3 files to organize');
       expect(find.text('3 files · Encrypted & uploaded'), findsOneWidget);

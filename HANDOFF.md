@@ -93,3 +93,8 @@ Verify copying into another app and uploading a JPEG and a PNG from the Android 
 
 - **Icon** on New Document and **Edit → Change Icon** now show a searchable grid with 71 Lucide choices alongside the existing icons. The encrypted icon names and template reset continue to work with older records.
 - Flutter passed 36 tests, including searching and selecting a Lucide icon, restoring the template default, and round-tripping the new icon through encrypted storage. Verify the Lucide glyphs in a signed Android build.
+
+## Vault sorting and filters
+
+- The Vault list has **Sort** and **Filter** controls alongside search. Sort by title in either direction, category, or attachment count. Filter by category, tag, and attachment presence. Filters combine with search and leave the Inbox entry accessible.
+- All 37 Flutter tests passed. Coverage includes reverse title order, combined search and attachment filtering, category filtering with one matching record, and scrolling to a sorted document on a narrow display.
