@@ -84,6 +84,11 @@ abstract class VaultDriver extends ChangeNotifier {
   bool get biometricsAvailable;
   bool get screenLockAvailable => false;
   bool get screenLockEnabled => false;
+  bool get supportsScreenshotSetting => false;
+  bool get screenshotsAllowed => false;
+
+  Future<void> setScreenshotsAllowed(bool allowed) async =>
+      throw const VaultException('The screenshot setting is unavailable.');
 
   Future<void> start();
   Future<void> setAppearance(Appearance value);

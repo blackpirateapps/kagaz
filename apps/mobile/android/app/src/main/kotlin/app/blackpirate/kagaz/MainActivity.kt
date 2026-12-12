@@ -10,7 +10,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PersistableBundle
 import android.provider.OpenableColumns
-import android.view.WindowManager
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -23,12 +22,26 @@ class MainActivity : FlutterFragmentActivity() {
     private var importChannel: ImportChannel? = null
     private var picker: MethodChannel.Result? = null
     private val screenLock = DeviceScreenLock(this)
+    private var foreground = false
     private var selection: Pair<String, Uri>? = null
     private var reader: InputStream? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        ScreenshotSettings.apply(window, allowed = false)
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        foreground = true
+        ScreenshotSettings.apply(window, ScreenshotSettings.allowed(this))
+    }
+
+    override fun onPause() {
+        foreground = false
+        ScreenshotSettings.apply(window, allowed = false)
+        super.onPause()
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -39,6 +52,20 @@ class MainActivity : FlutterFragmentActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.blackpirate.kagaz/device")
             .setMethodCallHandler { call, result ->
                 if (screenLock.handle(call, result)) return@setMethodCallHandler
+                if (call.method == "screenshotsAllowed") {
+                    result.success(ScreenshotSettings.allowed(this))
+                    return@setMethodCallHandler
+                }
+                if (call.method == "setScreenshotsAllowed") {
+                    val allowed = call.arguments as? Boolean
+                    if (allowed == null || !ScreenshotSettings.save(this, allowed)) {
+                        result.error("screenshots_setting", "The screenshot setting could not be saved.", null)
+                    } else {
+                        ScreenshotSettings.apply(window, foreground && allowed)
+                        result.success(null)
+                    }
+                    return@setMethodCallHandler
+                }
                 if (call.method == "pick") {
                     pick(result)
                     return@setMethodCallHandler

@@ -331,6 +331,19 @@ class _ImportVault extends _SyntheticVault {
   }
 }
 
+class _ScreenshotVault extends _SyntheticVault {
+  @override
+  bool get supportsScreenshotSetting => true;
+  @override
+  bool screenshotsAllowed = false;
+
+  @override
+  Future<void> setScreenshotsAllowed(bool allowed) async {
+    screenshotsAllowed = allowed;
+    notifyListeners();
+  }
+}
+
 class _PagedImportVault extends _ImportVault {
   _PagedImportVault() : super(supportsAutoImport: false, populated: false) {
     _addPage(1, 24);
@@ -660,6 +673,33 @@ void main() {
     await _tapText(tester, 'Clear');
     await _tapText(tester, 'Apply');
     expect(find.text('Filter').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('Allow Screenshots is an opt-in setting on supported devices', (tester) async {
+    final vault = _ScreenshotVault();
+    await _show(tester, vault);
+    await _tapText(tester, 'Settings');
+    await tester.scrollUntilVisible(
+      find.text('Allow Screenshots'),
+      120,
+      scrollable: find.byType(Scrollable).last,
+    );
+    final toggle = find.descendant(
+      of: find.ancestor(
+        of: find.text('Allow Screenshots'),
+        matching: find.byType(VaultRow),
+      ),
+      matching: find.byType(CupertinoSwitch),
+    );
+    await Scrollable.ensureVisible(tester.element(toggle), alignment: .5);
+    await tester.pumpAndSettle();
+    expect(tester.widget<CupertinoSwitch>(toggle).value, isFalse);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(vault.screenshotsAllowed, isTrue);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(vault.screenshotsAllowed, isFalse);
   });
 
   testWidgets('recovery key can be copied before confirming activation', (tester) async {

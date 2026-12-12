@@ -47,6 +47,7 @@ class MobileVault extends VaultDriver {
   bool _revoking = false, _resumingTransfers = false;
   bool _screenLockAvailable = false, _screenLockEnabled = false;
   bool _disposed = false;
+  bool _screenshotsAllowed = false;
   VaultRepository? _resumedTransfersFor;
   int _generation = 0, _external = 0;
   Timer? _backgroundTimer, _shareTimer;
@@ -95,6 +96,10 @@ class MobileVault extends VaultDriver {
   bool get screenLockAvailable => _screenLockAvailable;
   @override
   bool get screenLockEnabled => _screenLockEnabled;
+  @override
+  bool get supportsScreenshotSetting => Platform.isAndroid;
+  @override
+  bool get screenshotsAllowed => _screenshotsAllowed;
 
   String get _owner =>
       _account ??
@@ -171,6 +176,7 @@ class MobileVault extends VaultDriver {
   Future<void> start() async {
     try {
       _appearance = await device.appearance();
+      _screenshotsAllowed = await device.screenshotsAllowed();
       final previews = await device.previews();
       await previews.delete(recursive: true);
       await device.clearShares();
@@ -460,6 +466,13 @@ class MobileVault extends VaultDriver {
       );
     }
   }
+
+  @override
+  Future<void> setScreenshotsAllowed(bool allowed) => _guard(() async {
+    await device.setScreenshotsAllowed(allowed);
+    _screenshotsAllowed = allowed;
+    if (!_disposed) notifyListeners();
+  });
 
   @override
   Future<void> unlockScreenLock() async {

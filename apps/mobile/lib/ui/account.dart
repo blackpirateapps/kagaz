@@ -553,6 +553,20 @@ class _SettingsState extends State<Settings> {
                           : (value) => run(() => driver.setScreenLock(value)),
                     ),
                   ),
+                  if (driver.supportsScreenshotSetting)
+                    VaultRow(
+                      title: 'Allow Screenshots',
+                      subtitle: 'Allow screen capture while Kagaz is open on this device',
+                      trailing: Semantics(
+                        label: 'Allow screenshots',
+                        child: CupertinoSwitch(
+                          value: driver.screenshotsAllowed,
+                          onChanged: _busy
+                              ? null
+                              : (value) => run(() => driver.setScreenshotsAllowed(value)),
+                        ),
+                      ),
+                    ),
                 ],
               ),
               const SizedBox(height: 17),

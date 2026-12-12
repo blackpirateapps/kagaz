@@ -13,7 +13,6 @@ import android.os.Process
 import android.text.format.DateFormat
 import android.util.TypedValue
 import android.view.WindowInsets
-import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -50,7 +49,7 @@ class ImportDiagnosticsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val dark = intent.getBooleanExtra(DARK_MODE, false)
         setTheme(if (dark) android.R.style.Theme_Material_NoActionBar else android.R.style.Theme_Material_Light_NoActionBar)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        ScreenshotSettings.apply(window, allowed = false)
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
 
@@ -80,8 +79,7 @@ class ImportDiagnosticsActivity : Activity() {
                 minimumHeight = dp(52)
                 isSaveEnabled = false
                 setOnCheckedChangeListener { _, checked ->
-                    if (diagnosticsVisible && checked) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                    else window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    ScreenshotSettings.apply(window, diagnosticsVisible && checked)
                 }
             }
             addView(screenshots)
@@ -115,6 +113,8 @@ class ImportDiagnosticsActivity : Activity() {
     override fun onResume() {
         super.onResume()
         diagnosticsVisible = true
+        screenshots.isChecked = ScreenshotSettings.allowed(this)
+        ScreenshotSettings.apply(window, screenshots.isChecked)
         handler.post(refresh)
     }
 
@@ -122,7 +122,7 @@ class ImportDiagnosticsActivity : Activity() {
         diagnosticsVisible = false
         reportGeneration++
         handler.removeCallbacks(refresh)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        ScreenshotSettings.apply(window, allowed = false)
         screenshots.isChecked = false
         super.onPause()
     }

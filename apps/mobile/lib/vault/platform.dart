@@ -121,6 +121,13 @@ class DeviceServices {
     }
   }
 
+  Future<bool> screenshotsAllowed() async =>
+      Platform.isAndroid &&
+      (await _platform.invokeMethod<bool>('screenshotsAllowed') ?? false);
+
+  Future<void> setScreenshotsAllowed(bool allowed) =>
+      _platform.invokeMethod<void>('setScreenshotsAllowed', allowed);
+
   Future<Appearance> appearance() async {
     final setting = await _preferences.getString('appearance');
     return Appearance.values.where((a) => a.name == setting).firstOrNull ??

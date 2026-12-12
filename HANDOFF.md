@@ -120,13 +120,13 @@ Verify copying into another app and uploading a JPEG and a PNG from the Android 
 ## Attachment file filters
 
 - Details shows PDF, Images, and Other pills when at least two of those categories are present. Tap a selected pill again to show all files. Classification accepts any image MIME type and preserves unfamiliar MIME types as Other. Manual file selection accepts PDFs, images, and other files. The existing watched-folder import format support is unchanged.
-- Added Flutter coverage for immediate filtering and single-type visibility. `git diff --check` passed. Local Flutter verification requires the repository's Flutter 3.50.3 SDK. Verify picker MIME handling on a signed Android build and on iOS.
+- Flutter coverage passed for immediate filtering, HEIC and SVG classification, Other, and single-type visibility. Verify picker MIME handling on a signed Android build and on iOS.
 
 ## Attachment sections
 
 - **Details → Manage Sections** creates and renames sections, assigns attachments, and removes sections. Removing a section moves its files to Unfiled. **Jump to Section** scrolls to a section within Details.
 - Section names and assignments live in encrypted document details and use the document revision check. Older documents open with their flat attachment list. Details editing, property changes, reordering, and Inbox organization preserve sections.
-- Added a Flutter widget test for creating a section, assigning a file, and jumping to it. `git diff --check` passed. Run the Flutter suite with 3.50.3 and verify section navigation on signed devices.
+- The Flutter widget test passed for creating a section, assigning a file, and jumping to it. Verify section navigation on signed devices.
 
 ## Encrypted attachment thumbnails
 
@@ -144,3 +144,10 @@ Verify copying into another app and uploading a JPEG and a PNG from the Android 
 
 - The filter page uses a collapsing Cupertino title, grouped attachment choices, and wrapping category and tag pills. Each selection has a checkmark and an accessibility state. The fixed Apply action shows the number of matching documents and uses the same predicate as the Vault list. Clear resets the draft.
 - Flutter 3.50.3 passed the combined search and filter test and the 320 × 600 dark layout test with 2× text, including scrolling, Clear, and Apply. [Apple lists and tables](https://developer.apple.com/design/human-interface-guidelines/lists-and-tables), [Apple accessibility guidance](https://developer.apple.com/design/human-interface-guidelines/accessibility)
+
+## Screenshot setting
+
+- **Settings → Allow Screenshots** controls foreground capture on Android. The preference is stored on this device and defaults to off. Android reapplies protection on pause and disables app switcher screenshots on Android 13 and later. Import diagnostics follows the preference when opened and keeps its temporary override.
+- The Flutter settings test passed, including opt-in and turning the protection back on. Verify screen capture, relaunch persistence, and app switcher snapshots on signed Android devices. The iOS settings omit this toggle because iOS has no public API for blocking ordinary screenshots. [Android window protection](https://developer.android.com/security/fraud-prevention/activities), [iOS capture API comparison](https://developer.android.com/agents/skills/migration/ios-to-android/references/screenshots-screengrab)
+
+All 47 mobile tests passed with Flutter 3.50.3. Flutter analysis reported informational lints. APK builds run through the signed GitHub Actions workflow on `main`.
