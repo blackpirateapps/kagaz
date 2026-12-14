@@ -54,6 +54,32 @@ jobs:
             exit 1
           fi
           BASH
+      - name: Check startup without a desktop keyring
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          bus_config="$(mktemp)"
+          trap 'rm -f "$bus_config"' EXIT
+          cat > "$bus_config" <<'XML'
+          <busconfig>
+            <type>session</type>
+            <listen>unix:tmpdir=/tmp</listen>
+            <policy context="default">
+              <allow send_destination="*"/>
+              <allow receive_sender="*"/>
+              <allow own="*"/>
+            </policy>
+          </busconfig>
+          XML
+          xvfb-run -a dbus-run-session --config-file="$bus_config" -- bash -euo pipefail <<'BASH'
+          log="$(mktemp)"
+          build/linux/x64/release/bundle/kagaz > "$log" 2>&1 &
+          app=$!
+          trap 'kill "$app" 2>/dev/null || true; cat "$log"; rm -f "$log"' EXIT
+          timeout 30s xdotool search --sync --onlyvisible --all --pid "$app" --name '^Kagaz$' windowfocus
+          timeout 10s bash -c 'until grep -q "libsecret_error" "$1"; do sleep 0.2; done' _ "$log"
+          kill -0 "$app"
+          BASH
       - name: Archive the complete Linux bundle
         run: |
           tar -czf "$RUNNER_TEMP/kagaz-linux-x86_64.tar.gz" \

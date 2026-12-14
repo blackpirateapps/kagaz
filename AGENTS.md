@@ -6,6 +6,10 @@ Read [HANDOFF.md](HANDOFF.md) before changing this repository.
 
 Never build an APK locally, including debug, release, and ABI-split APKs. Run APK builds only through the [signed Android GitHub Actions workflow](.github/workflows/build-apk.yml), which runs on pushes to `main` and supports manual dispatch. For local Flutter verification, run `flutter test` from `apps/mobile`.
 
+## Linux builds
+
+Run Linux builds only through the [Linux GitHub Actions workflow](.github/workflows/build-linux.yml). Install the bundle produced by that workflow.
+
 ## Finish each change
 
 1. Update [HANDOFF.md](HANDOFF.md) before committing. Record what changed, what was verified, and any work or verification that still needs attention.
