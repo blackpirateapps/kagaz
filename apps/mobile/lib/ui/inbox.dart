@@ -268,7 +268,7 @@ class _InboxScreenState extends State<InboxScreen>
         .where((file) => _selected.contains(file.id))
         .toList();
     if (files.isEmpty) return;
-    final create = await showCupertinoModalPopup<bool>(
+    final create = await showVaultPopup<bool>(
       context: context,
       semanticsDismissible: true,
       builder: (context) => _OrganizeSheet(files.length),
@@ -339,337 +339,354 @@ class _InboxScreenState extends State<InboxScreen>
         color: p.canvas,
         child: SafeArea(
           bottom: false,
-          child: Column(
-            children: [
-              Expanded(
-                child: CustomScrollView(
-                  key: const Key('inbox-scroll'),
-                  controller: _scroll,
-                  slivers: [
-                    CupertinoSliverRefreshControl(
-                      onRefresh: () async {
-                        await driver.refreshInbox();
-                        await _refreshStatus();
-                      },
-                    ),
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                      sliver: SliverList.list(
-                        children: [
-                          Row(
-                            children: [
-                              if (!_selecting && widget.backToVault != null)
-                                CupertinoButton(
-                                  padding: EdgeInsets.zero,
-                                  minimumSize: const Size.square(48),
-                                  onPressed: widget.backToVault,
-                                  child: const Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        CupertinoIcons.chevron_left,
-                                        size: 18,
-                                      ),
-                                      Text('Vault'),
-                                    ],
+          child: ReadableWidth(
+            maxWidth: 840,
+            child: Column(
+              children: [
+                Expanded(
+                  child: CustomScrollView(
+                    key: const Key('inbox-scroll'),
+                    controller: _scroll,
+                    slivers: [
+                      CupertinoSliverRefreshControl(
+                        onRefresh: () async {
+                          await driver.refreshInbox();
+                          await _refreshStatus();
+                        },
+                      ),
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                        sliver: SliverList.list(
+                          children: [
+                            Row(
+                              children: [
+                                if (!_selecting && widget.backToVault != null)
+                                  CupertinoButton(
+                                    padding: EdgeInsets.zero,
+                                    minimumSize: const Size.square(48),
+                                    onPressed: widget.backToVault,
+                                    child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          CupertinoIcons.chevron_left,
+                                          size: 18,
+                                        ),
+                                        Text('Vault'),
+                                      ],
+                                    ),
                                   ),
+                                Expanded(
+                                  child: _selecting
+                                      ? Semantics(
+                                          container: true,
+                                          excludeSemantics: true,
+                                          label: '$count selected',
+                                          liveRegion: true,
+                                          child: Text(
+                                            '$count selected',
+                                            textAlign: TextAlign.center,
+                                            style: const TextStyle(
+                                              fontSize: 18,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        )
+                                      : const SizedBox(),
                                 ),
-                              Expanded(
-                                child: _selecting
-                                    ? Semantics(
-                                        container: true,
-                                        excludeSemantics: true,
-                                        label: '$count selected',
-                                        liveRegion: true,
-                                        child: Text(
-                                          '$count selected',
-                                          textAlign: TextAlign.center,
-                                          style: const TextStyle(
-                                            fontSize: 18,
-                                            fontWeight: FontWeight.w700,
+                                if (!_selecting)
+                                  CupertinoButton(
+                                    padding: EdgeInsets.zero,
+                                    minimumSize: const Size.square(48),
+                                    onPressed: files.isEmpty
+                                        ? null
+                                        : () =>
+                                              setState(() => _selecting = true),
+                                    child: const Icon(
+                                      CupertinoIcons.checkmark_square,
+                                      semanticLabel: 'Select files',
+                                    ),
+                                  ),
+                                OverflowMenuButton<String>(
+                                  key: const Key('inbox-actions'),
+                                  label: 'Inbox actions',
+                                  groups: [
+                                    [
+                                      if (_selecting && driver.inbox.isNotEmpty)
+                                        AnchoredMenuAction(
+                                          value: 'Select All',
+                                          label: driver.inbox.length > 25
+                                              ? 'Select first 25 files'
+                                              : 'Select All',
+                                          icon: CupertinoIcons.checkmark_square,
+                                        ),
+                                      if (_selecting && _selected.isNotEmpty)
+                                        const AnchoredMenuAction(
+                                          value: 'Clear Selection',
+                                          label: 'Clear Selection',
+                                          icon: CupertinoIcons.xmark_square,
+                                        ),
+                                    ],
+                                    const [
+                                      AnchoredMenuAction(
+                                        value: 'Refresh Inbox',
+                                        label: 'Refresh Inbox',
+                                        icon: CupertinoIcons.arrow_clockwise,
+                                      ),
+                                      AnchoredMenuAction(
+                                        value: 'Manage Auto Import',
+                                        label: 'Manage Auto Import',
+                                        icon: CupertinoIcons.gear,
+                                      ),
+                                    ],
+                                  ],
+                                  onSelected: _runMenuAction,
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            const FeatureTitle('Inbox'),
+                            const SizedBox(height: 4),
+                            Text(
+                              driver.inboxCount == 0
+                                  ? 'No files to organize'
+                                  : '${fileCount(driver.inboxCount)} · Encrypted & uploaded',
+                              style: TextStyle(
+                                fontSize: 15,
+                                color: p.secondary,
+                              ),
+                            ),
+                            if (status.pending > 0)
+                              Text(
+                                '${fileCount(status.pending)} waiting to upload',
+                                style: TextStyle(color: p.secondary),
+                              ),
+                            const SizedBox(height: 20),
+                            _InfoCard(
+                              text: active
+                                  ? 'Files are uploaded automatically from watched folders.'
+                                  : !driver.supportsAutoImport
+                                  ? 'Files imported on Android appear here.'
+                                  : configured
+                                  ? 'Automatic uploads are paused or waiting for folder access.'
+                                  : 'Choose folders to upload new files automatically.',
+                              action: driver.supportsAutoImport && !configured
+                                  ? 'Add Folder'
+                                  : 'Manage Auto Import',
+                              onTap: widget.openSettings,
+                            ),
+                            if (_destination case final destination?) ...[
+                              const SizedBox(height: 12),
+                              Semantics(
+                                liveRegion: true,
+                                child: Group(
+                                  children: [
+                                    VaultRow(
+                                      title:
+                                          '${fileCount(_organizedCount)} added to ${destination.title}',
+                                      subtitle: 'Open document',
+                                      leading: const IconTile(
+                                        CupertinoIcons.check_mark,
+                                        TileTone.green,
+                                        size: 38,
+                                      ),
+                                      onTap: () => Navigator.of(context).push(
+                                        CupertinoPageRoute<void>(
+                                          builder: (_) => DocumentDetails(
+                                            driver: driver,
+                                            documentId: destination.id,
                                           ),
                                         ),
-                                      )
-                                    : const SizedBox(),
-                              ),
-                              if (!_selecting)
-                                CupertinoButton(
-                                  padding: EdgeInsets.zero,
-                                  minimumSize: const Size.square(48),
-                                  onPressed: files.isEmpty
-                                      ? null
-                                      : () => setState(() => _selecting = true),
-                                  child: const Icon(
-                                    CupertinoIcons.checkmark_square,
-                                    semanticLabel: 'Select files',
-                                  ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              OverflowMenuButton<String>(
-                                key: const Key('inbox-actions'),
-                                label: 'Inbox actions',
-                                groups: [
-                                  [
-                                    if (_selecting && driver.inbox.isNotEmpty)
-                                      AnchoredMenuAction(
-                                        value: 'Select All',
-                                        label: driver.inbox.length > 25
-                                            ? 'Select first 25 files'
-                                            : 'Select All',
-                                        icon: CupertinoIcons.checkmark_square,
-                                      ),
-                                    if (_selecting && _selected.isNotEmpty)
-                                      const AnchoredMenuAction(
-                                        value: 'Clear Selection',
-                                        label: 'Clear Selection',
-                                        icon: CupertinoIcons.xmark_square,
-                                      ),
-                                  ],
-                                  const [
-                                    AnchoredMenuAction(
-                                      value: 'Refresh Inbox',
-                                      label: 'Refresh Inbox',
-                                      icon: CupertinoIcons.arrow_clockwise,
-                                    ),
-                                    AnchoredMenuAction(
-                                      value: 'Manage Auto Import',
-                                      label: 'Manage Auto Import',
-                                      icon: CupertinoIcons.gear,
-                                    ),
-                                  ],
-                                ],
-                                onSelected: _runMenuAction,
                               ),
                             ],
-                          ),
-                          const SizedBox(height: 6),
-                          const FeatureTitle('Inbox'),
-                          const SizedBox(height: 4),
-                          Text(
-                            driver.inboxCount == 0
-                                ? 'No files to organize'
-                                : '${fileCount(driver.inboxCount)} · Encrypted & uploaded',
-                            style: TextStyle(fontSize: 15, color: p.secondary),
-                          ),
-                          if (status.pending > 0)
-                            Text(
-                              '${fileCount(status.pending)} waiting to upload',
-                              style: TextStyle(color: p.secondary),
-                            ),
-                          const SizedBox(height: 20),
-                          _InfoCard(
-                            text: active
-                                ? 'Files are uploaded automatically from watched folders.'
-                                : !driver.supportsAutoImport
-                                ? 'Files imported on Android appear here.'
-                                : configured
-                                ? 'Automatic uploads are paused or waiting for folder access.'
-                                : 'Choose folders to upload new files automatically.',
-                            action: driver.supportsAutoImport && !configured
-                                ? 'Add Folder'
-                                : 'Manage Auto Import',
-                            onTap: widget.openSettings,
-                          ),
-                          if (_destination case final destination?) ...[
-                            const SizedBox(height: 12),
-                            Semantics(
-                              liveRegion: true,
-                              child: Group(
-                                children: [
-                                  VaultRow(
-                                    title:
-                                        '${fileCount(_organizedCount)} added to ${destination.title}',
-                                    subtitle: 'Open document',
-                                    leading: const IconTile(
-                                      CupertinoIcons.check_mark,
-                                      TileTone.green,
-                                      size: 38,
-                                    ),
-                                    onTap: () => Navigator.of(context).push(
-                                      CupertinoPageRoute<void>(
-                                        builder: (_) => DocumentDetails(
-                                          driver: driver,
-                                          documentId: destination.id,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                          if (((_selecting ? null : _error) ?? driver.inboxError)
-                              case final message?) ...[
-                            const SizedBox(height: 12),
-                            ErrorText(message),
-                            if (driver.inboxError != null)
-                              CupertinoButton(
-                                onPressed: driver.retryInbox,
-                                child: const Text('Retry'),
-                              ),
-                          ],
-                          if (driver.inboxLoading && files.isEmpty)
-                            const Padding(
-                              padding: EdgeInsets.all(24),
-                              child: CupertinoActivityIndicator(),
-                            )
-                          else if (files.isEmpty && driver.inboxError == null)
-                            const Padding(
-                              padding: EdgeInsets.only(top: 26),
-                              child: Notice(
-                                'You’re all caught up',
-                                'New files from watched folders will appear here.',
-                                icon: CupertinoIcons.tray,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    SliverFadeTransition(
-                      opacity: _contentOpacity,
-                      sliver: SliverPadding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        sliver: SliverList.builder(
-                          itemCount: entries.length,
-                          itemBuilder: (context, index) {
-                            final entry = entries[index];
-                            if (entry is DateTime) {
-                              return Padding(
-                                padding: EdgeInsets.only(
-                                  top: index == 0 ? 2 : 18,
-                                  bottom: 7,
+                            if (((_selecting ? null : _error) ??
+                                    driver.inboxError)
+                                case final message?) ...[
+                              const SizedBox(height: 12),
+                              ErrorText(message),
+                              if (driver.inboxError != null)
+                                CupertinoButton(
+                                  onPressed: driver.retryInbox,
+                                  child: const Text('Retry'),
                                 ),
-                                child: SectionTitle(_day(context, entry)),
-                              );
-                            }
-                            final (:file, :first, :last) =
-                                entry
-                                    as ({InboxFile file, bool first, bool last});
-                            return DecoratedBox(
-                              key: ValueKey(file.id),
-                              decoration: BoxDecoration(
-                                color: p.surface,
-                                borderRadius: BorderRadius.vertical(
-                                  top: first
-                                      ? const Radius.circular(14)
-                                      : Radius.zero,
-                                  bottom: last
-                                      ? const Radius.circular(14)
-                                      : Radius.zero,
+                            ],
+                            if (driver.inboxLoading && files.isEmpty)
+                              const Padding(
+                                padding: EdgeInsets.all(24),
+                                child: CupertinoActivityIndicator(),
+                              )
+                            else if (files.isEmpty && driver.inboxError == null)
+                              const Padding(
+                                padding: EdgeInsets.only(top: 26),
+                                child: Notice(
+                                  'You’re all caught up',
+                                  'New files from watched folders will appear here.',
+                                  icon: CupertinoIcons.tray,
                                 ),
                               ),
-                              child: Column(
-                                children: [
-                                  _InboxRow(
-                                    file: file,
-                                    thumbnail: AttachmentThumbnail(
-                                      driver: driver,
-                                      file: file.attachment,
-                                      active: widget.active,
-                                      fallback: fileIcon(file.attachment.kind),
-                                    ),
-                                    selecting: _selecting,
-                                    selected: _selected.contains(file.id),
-                                    onTap: _busy
-                                        ? null
-                                        : () => _selecting
-                                              ? _toggle(file)
-                                              : _preview(file),
-                                    onLongPress: _busy
-                                        ? null
-                                        : () => _toggle(file),
-                                  ),
-                                  if (!last)
-                                    Container(
-                                      margin: const EdgeInsets.only(
-                                        left: 14,
-                                        right: 12,
-                                      ),
-                                      height:
-                                          1 /
-                                          MediaQuery.devicePixelRatioOf(context),
-                                      color: p.separator,
-                                    ),
-                                ],
-                              ),
-                            );
-                          },
+                          ],
                         ),
                       ),
-                    ),
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: driver.hasMoreImports && driver.inboxLoading
-                            ? const Center(child: CupertinoActivityIndicator())
-                            : null,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (files.isNotEmpty || _selecting)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: CupertinoButton.filled(
-                      foregroundColor: p.dark
-                          ? p.canvas
-                          : CupertinoColors.white,
-                      borderRadius: BorderRadius.circular(17),
-                      minimumSize: const Size.fromHeight(50),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 11,
-                      ),
-                      onPressed: _busy || (_selecting && count == 0)
-                          ? null
-                          : _organize,
-                      child: const Wrap(
-                        alignment: WrapAlignment.center,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 8,
-                        children: [
-                          Icon(CupertinoIcons.tray, size: 21),
-                          Text('Organize'),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              if (_selecting)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                  child: Column(
-                    children: [
-                      if (_error case final message?) ErrorText(message),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _SelectionButton(
-                              label: 'Cancel',
-                              icon: CupertinoIcons.xmark,
-                              foreground: p.label,
-                              onPressed: _busy ? null : _cancelSelection,
-                            ),
+                      SliverFadeTransition(
+                        opacity: _contentOpacity,
+                        sliver: SliverPadding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          sliver: SliverList.builder(
+                            itemCount: entries.length,
+                            itemBuilder: (context, index) {
+                              final entry = entries[index];
+                              if (entry is DateTime) {
+                                return Padding(
+                                  padding: EdgeInsets.only(
+                                    top: index == 0 ? 2 : 18,
+                                    bottom: 7,
+                                  ),
+                                  child: SectionTitle(_day(context, entry)),
+                                );
+                              }
+                              final (
+                                :file,
+                                :first,
+                                :last,
+                              ) = entry
+                                  as ({InboxFile file, bool first, bool last});
+                              return DecoratedBox(
+                                key: ValueKey(file.id),
+                                decoration: BoxDecoration(
+                                  color: p.surface,
+                                  borderRadius: BorderRadius.vertical(
+                                    top: first
+                                        ? const Radius.circular(14)
+                                        : Radius.zero,
+                                    bottom: last
+                                        ? const Radius.circular(14)
+                                        : Radius.zero,
+                                  ),
+                                ),
+                                child: Column(
+                                  children: [
+                                    _InboxRow(
+                                      file: file,
+                                      thumbnail: AttachmentThumbnail(
+                                        driver: driver,
+                                        file: file.attachment,
+                                        active: widget.active,
+                                        fallback: fileIcon(
+                                          file.attachment.kind,
+                                        ),
+                                      ),
+                                      selecting: _selecting,
+                                      selected: _selected.contains(file.id),
+                                      onTap: _busy
+                                          ? null
+                                          : () => _selecting
+                                                ? _toggle(file)
+                                                : _preview(file),
+                                      onLongPress: _busy
+                                          ? null
+                                          : () => _toggle(file),
+                                    ),
+                                    if (!last)
+                                      Container(
+                                        margin: const EdgeInsets.only(
+                                          left: 14,
+                                          right: 12,
+                                        ),
+                                        height:
+                                            1 /
+                                            MediaQuery.devicePixelRatioOf(
+                                              context,
+                                            ),
+                                        color: p.separator,
+                                      ),
+                                  ],
+                                ),
+                              );
+                            },
                           ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: _SelectionButton(
-                              label: 'Delete',
-                              icon: CupertinoIcons.trash,
-                              foreground: p.danger,
-                              onPressed: _busy || count == 0
-                                  ? null
-                                  : _deleteSelected,
-                            ),
-                          ),
-                        ],
+                        ),
+                      ),
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: driver.hasMoreImports && driver.inboxLoading
+                              ? const Center(
+                                  child: CupertinoActivityIndicator(),
+                                )
+                              : null,
+                        ),
                       ),
                     ],
                   ),
                 ),
-            ],
+                if (files.isNotEmpty || _selecting)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: CupertinoButton.filled(
+                        foregroundColor: p.dark
+                            ? p.canvas
+                            : CupertinoColors.white,
+                        borderRadius: BorderRadius.circular(17),
+                        minimumSize: const Size.fromHeight(50),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 11,
+                        ),
+                        onPressed: _busy || (_selecting && count == 0)
+                            ? null
+                            : _organize,
+                        child: const Wrap(
+                          alignment: WrapAlignment.center,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
+                          children: [
+                            Icon(CupertinoIcons.tray, size: 21),
+                            Text('Organize'),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                if (_selecting)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                    child: Column(
+                      children: [
+                        if (_error case final message?) ErrorText(message),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _SelectionButton(
+                                label: 'Cancel',
+                                icon: CupertinoIcons.xmark,
+                                foreground: p.label,
+                                onPressed: _busy ? null : _cancelSelection,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _SelectionButton(
+                                label: 'Delete',
+                                icon: CupertinoIcons.trash,
+                                foreground: p.danger,
+                                onPressed: _busy || count == 0
+                                    ? null
+                                    : _deleteSelected,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       );
@@ -1010,41 +1027,43 @@ class _ImportDocumentPickerState extends State<_ImportDocumentPicker> {
           middle: const Text('Choose Document'),
         ),
         child: SafeArea(
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            children: [
-              CupertinoSearchTextField(
-                placeholder: 'Search documents',
-                onChanged: (text) =>
-                    setState(() => _query = text.trim().toLowerCase()),
-              ),
-              const SizedBox(height: 14),
-              if (_error case final message?) ErrorText(message),
-              if (_busy) const CupertinoActivityIndicator(),
-              if (docs.isEmpty)
-                const Notice(
-                  'No matching documents',
-                  'Search again or create a new document from the Inbox.',
-                  icon: CupertinoIcons.doc,
-                )
-              else
-                Group(
-                  children: [
-                    for (final doc in docs)
-                      VaultRow(
-                        title: doc.title,
-                        subtitle:
-                            '${doc.category.label} · ${doc.attachments.length} attachments',
-                        leading: IconTile(
-                          recordIcon(doc.style, doc.icon).$1,
-                          recordIcon(doc.style, doc.icon).$2,
-                        ),
-                        onTap: _busy ? null : () => _attach(doc),
-                      ),
-                  ],
+          child: ReadableWidth(
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              children: [
+                CupertinoSearchTextField(
+                  placeholder: 'Search documents',
+                  onChanged: (text) =>
+                      setState(() => _query = text.trim().toLowerCase()),
                 ),
-            ],
+                const SizedBox(height: 14),
+                if (_error case final message?) ErrorText(message),
+                if (_busy) const CupertinoActivityIndicator(),
+                if (docs.isEmpty)
+                  const Notice(
+                    'No matching documents',
+                    'Search again or create a new document from the Inbox.',
+                    icon: CupertinoIcons.doc,
+                  )
+                else
+                  Group(
+                    children: [
+                      for (final doc in docs)
+                        VaultRow(
+                          title: doc.title,
+                          subtitle:
+                              '${doc.category.label} · ${doc.attachments.length} attachments',
+                          leading: IconTile(
+                            recordIcon(doc.style, doc.icon).$1,
+                            recordIcon(doc.style, doc.icon).$2,
+                          ),
+                          onTap: _busy ? null : () => _attach(doc),
+                        ),
+                    ],
+                  ),
+              ],
+            ),
           ),
         ),
       );

@@ -93,6 +93,12 @@ class MobileVault extends VaultDriver {
   @override
   bool get biometricsAvailable => _available;
   @override
+  bool get supportsDeviceUnlock => DeviceServices.supportsDeviceUnlock;
+  @override
+  bool get supportsPasskeys => DeviceServices.supportsPasskeys;
+  @override
+  bool get supportsShareSheet => DeviceServices.supportsShareSheet;
+  @override
   bool get screenLockAvailable => _screenLockAvailable;
   @override
   bool get screenLockEnabled => _screenLockEnabled;
@@ -197,8 +203,9 @@ class MobileVault extends VaultDriver {
         _syncError = error.message;
       }
     } on Exception {
-      _syncError =
-          'Kagaz could not open its protected device storage. Try again.';
+      _syncError = Platform.isLinux
+          ? 'Kagaz could not open its protected storage. Check that the desktop keyring is running and unlocked, then retry.'
+          : 'Kagaz could not open its protected device storage. Try again.';
     } finally {
       notifyListeners();
     }
@@ -1172,6 +1179,7 @@ class MobileVault extends VaultDriver {
             'Open the attachment again before exporting.',
           );
         await _platform(() => device.share(file, attachment, origin));
+        if (!supportsShareSheet) return;
         _shareTimer?.cancel();
         _shareTimer = Timer(
           const Duration(minutes: 5),

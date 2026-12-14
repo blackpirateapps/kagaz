@@ -82,6 +82,93 @@ class Palette {
 }
 
 const pagePadding = EdgeInsets.symmetric(horizontal: 16);
+const wideWindowWidth = 760.0;
+
+class ReadableWidth extends StatelessWidget {
+  const ReadableWidth({super.key, this.maxWidth = 720, required this.child});
+
+  final double maxWidth;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Align(
+    alignment: Alignment.topCenter,
+    child: ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: maxWidth),
+      child: SizedBox(width: double.infinity, child: child),
+    ),
+  );
+}
+
+class AdaptiveColumns extends StatelessWidget {
+  const AdaptiveColumns({super.key, required this.first, required this.second});
+
+  final Widget first, second;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final minimum = MediaQuery.textScalerOf(context).scale(16) > 22
+          ? 930
+          : 720;
+      if (constraints.maxWidth < minimum) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [first, const SizedBox(height: 16), second],
+        );
+      }
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: first),
+          const SizedBox(width: 24),
+          Expanded(child: second),
+        ],
+      );
+    },
+  );
+}
+
+Future<T?> showVaultPopup<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  bool barrierDismissible = true,
+  bool semanticsDismissible = false,
+}) {
+  Widget adaptiveSheet(BuildContext context) {
+    final wide = MediaQuery.sizeOf(context).width >= wideWindowWidth;
+    return Padding(
+      padding: wide
+          ? MediaQuery.paddingOf(context) + const EdgeInsets.all(20)
+          : EdgeInsets.zero,
+      child: Align(
+        alignment: wide ? Alignment.center : Alignment.bottomCenter,
+        heightFactor: wide ? null : 1,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: wide ? 560 : double.infinity),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(wide ? 22 : 0),
+            child: Builder(builder: builder),
+          ),
+        ),
+      ),
+    );
+  }
+
+  if (MediaQuery.sizeOf(context).width < wideWindowWidth) {
+    return showCupertinoModalPopup<T>(
+      context: context,
+      builder: adaptiveSheet,
+      barrierDismissible: barrierDismissible,
+      semanticsDismissible: semanticsDismissible,
+    );
+  }
+  return showCupertinoDialog<T>(
+    context: context,
+    barrierDismissible: barrierDismissible,
+    builder: adaptiveSheet,
+  );
+}
 
 class Group extends StatelessWidget {
   const Group({super.key, required this.children, this.indent = 16});
@@ -182,11 +269,13 @@ class VaultRow extends StatelessWidget {
     this.trailing,
     this.padding = 10,
     this.titleSize = 17,
+    this.selected,
   });
   final String title;
   final String? subtitle;
   final Widget? leading, trailing;
   final VoidCallback? onTap;
+  final bool? selected;
   final double padding, titleSize;
 
   @override
@@ -232,12 +321,17 @@ class VaultRow extends StatelessWidget {
         child: Padding(padding: inset, child: content),
       );
     }
-    return CupertinoButton(
-      padding: inset,
-      minimumSize: const Size.fromHeight(44),
-      alignment: Alignment.centerLeft,
-      onPressed: onTap,
-      child: content,
+    return Semantics(
+      selected: selected,
+      child: CupertinoButton(
+        padding: inset,
+        borderRadius: BorderRadius.circular(10),
+        color: selected == true ? p.blueTint : null,
+        minimumSize: const Size.fromHeight(44),
+        alignment: AlignmentDirectional.centerStart,
+        onPressed: onTap,
+        child: content,
+      ),
     );
   }
 }
@@ -431,7 +525,7 @@ Future<DocumentIcon?> chooseDocumentIcon(
   BuildContext context,
   RecordStyle style,
   DocumentIcon selected,
-) => showCupertinoModalPopup<DocumentIcon>(
+) => showVaultPopup<DocumentIcon>(
   context: context,
   builder: (_) => _DocumentIconPicker(style, selected),
 );
@@ -594,6 +688,7 @@ class VaultSheet extends StatelessWidget {
     );
     final largeText = MediaQuery.textScalerOf(context).scale(18) > 24;
     final media = MediaQuery.of(context);
+    final wide = media.size.width >= wideWindowWidth;
     return Padding(
       padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
       child: LayoutBuilder(
@@ -614,16 +709,17 @@ class VaultSheet extends StatelessWidget {
               child: Column(
                 children: [
                   const SizedBox(height: 8),
-                  Center(
-                    child: Container(
-                      width: 37,
-                      height: 5,
-                      decoration: BoxDecoration(
-                        color: p.chevron,
-                        borderRadius: BorderRadius.circular(4),
+                  if (!wide)
+                    Center(
+                      child: Container(
+                        width: 37,
+                        height: 5,
+                        decoration: BoxDecoration(
+                          color: p.chevron,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
                       ),
                     ),
-                  ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
                     child: Column(
@@ -671,7 +767,7 @@ Future<T?> choices<T>(
   String title,
   Iterable<T> options,
   String Function(T) label,
-) => showCupertinoModalPopup<T>(
+) => showVaultPopup<T>(
   context: context,
   builder: (context) => CupertinoActionSheet(
     title: Text(title),

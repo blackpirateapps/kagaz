@@ -82,6 +82,9 @@ abstract class VaultDriver extends ChangeNotifier {
   Appearance get appearance;
   bool get biometricEnabled;
   bool get biometricsAvailable;
+  bool get supportsDeviceUnlock => true;
+  bool get supportsPasskeys => true;
+  bool get supportsShareSheet => true;
   bool get screenLockAvailable => false;
   bool get screenLockEnabled => false;
   bool get supportsScreenshotSetting => false;

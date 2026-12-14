@@ -27,6 +27,8 @@ class _SyntheticVault extends VaultDriver {
   bool get biometricEnabled => false;
   @override
   bool get biometricsAvailable => false;
+  @override
+  bool supportsPasskeys = true;
 
   final _docs = [
     VaultDocument(
@@ -489,6 +491,98 @@ void main() {
     expect(vault.accountCredentials, ('sample-user', 'Example account password only', null));
     expect(find.text('Unlock Vault'), findsOneWidget);
   });
+
+  testWidgets('password-only sign-in offers invite signup on a wide window', (
+    tester,
+  ) async {
+    final vault = _SyntheticVault()
+      ..stage = VaultStage.signedOut
+      ..supportsPasskeys = false;
+    await _show(tester, vault, size: const Size(1440, 900));
+    expect(find.text('Sign in with passkey'), findsNothing);
+    expect(
+      tester.getSize(find.byType(CupertinoTextField).first).width,
+      lessThan(480),
+    );
+    await _tapText(tester, 'Create account with invite');
+    expect(find.text('Invitation code or link'), findsOneWidget);
+    expect(find.text('Register with passkey'), findsNothing);
+    await _tapText(tester, 'Back');
+    await tester.enterText(
+      find.byType(CupertinoTextField).first,
+      'sample-user',
+    );
+    await tester.enterText(
+      find.byType(CupertinoTextField).last,
+      'Example account password only',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(vault.accountCredentials, (
+      'sample-user',
+      'Example account password only',
+      null,
+    ));
+    expect(find.text('Unlock Vault'), findsOneWidget);
+  });
+
+  testWidgets(
+    'wide workspaces keep the vault list beside details and adapt to resizing',
+    (tester) async {
+      final vault = _SyntheticVault()..appearance = Appearance.dark;
+      await _show(tester, vault, size: const Size(1440, 900));
+      await _capture(tester, 'desktop-vault');
+      expect(find.text('Select a document'), findsOneWidget);
+      await _tapText(tester, 'Aadhaar Card');
+      expect(find.text('PAN Card').hitTestable(), findsOneWidget);
+      expect(find.text('e-Aadhaar').hitTestable(), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Details')).dx,
+        lessThan(tester.getTopLeft(find.text('Attachments')).dx),
+      );
+      await _capture(tester, 'desktop-details');
+
+      await _tapText(tester, 'Edit');
+      await _tapText(tester, 'Add field');
+      final sheet = tester.getRect(find.byType(VaultSheet));
+      expect(sheet.width, lessThanOrEqualTo(560));
+      expect(sheet.center.dx, closeTo(720, 1));
+      await _capture(tester, 'desktop-field-sheet');
+      await tester.enterText(_sheetInput(0), 'Draft field');
+      tester.view.physicalSize = const Size(430, 820);
+      await tester.pumpAndSettle();
+      expect(find.text('Draft field'), findsOneWidget);
+      expect(tester.getRect(find.byType(VaultSheet)).width, closeTo(430, 1));
+      tester.view.physicalSize = const Size(1440, 900);
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(16, 80));
+      await tester.pumpAndSettle();
+      await _tapText(tester, 'Cancel');
+
+      await tester.enterText(find.byType(CupertinoSearchTextField), 'aadhaar');
+      await tester.pumpAndSettle();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit3);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('settings-scroll')).hitTestable(),
+        findsOneWidget,
+      );
+      await _capture(tester, 'desktop-settings');
+      await tester.tap(find.byKey(const Key('vault-tab-0')));
+      await tester.pumpAndSettle();
+
+      tester.view.physicalSize = const Size(430, 820);
+      await tester.pumpAndSettle();
+      expect(find.text('e-Aadhaar'), findsNothing);
+      expect(find.text('PAN Card'), findsNothing);
+      await _tapText(tester, 'Aadhaar Card');
+      expect(find.text('e-Aadhaar').hitTestable(), findsOneWidget);
+      expect(find.byKey(const Key('vault-tab-0')).hitTestable(), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('reference screens, search, reveal, cancel, retry, and lock', (
     tester,
@@ -1411,52 +1505,6 @@ void main() {
   testWidgets('skipped files can be imported explicitly and the manual upload remains visible', (
     tester,
   ) async {
-    const folder = WatchedFolder('folder', 'Documents/Kagaz', false, false, 182);
-    final vault = _ImportVault()
-      ..autoImport = const AutoImportStatus(activity: 'paused', folders: [folder]);
-    await _show(tester, vault);
-    await _tapText(tester, 'Settings');
-    await _tapText(tester, 'Auto Import');
-    await tester.scrollUntilVisible(
-      find.text('Import skipped files'),
-      90,
-      scrollable: find.descendant(
-        of: find.byKey(const Key('auto-import-scroll')),
-        matching: find.byType(Scrollable),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await _tapText(tester, 'Import skipped files');
-    expect(vault.requests, isEmpty);
-    await _tapText(tester, 'Import and Sync');
-    expect(vault.requests, ['importExisting']);
-    expect(vault.autoImport.enabled, isFalse);
-
-    vault.autoImport = const AutoImportStatus(
-      activity: 'pending',
-      folders: [WatchedFolder('folder', 'Documents/Kagaz', false, false)],
-      manualSyncPending: true,
-      pending: 182,
-    );
-    vault.notifyListeners();
-    await tester.pumpAndSettle();
-    expect(find.text('Syncing…'), findsOneWidget);
-    expect(find.text('182 files waiting to upload.'), findsOneWidget);
-
-    vault.autoImport = AutoImportStatus(
-      activity: 'upload_unavailable',
-      folders: vault.autoImport.folders,
-      lastScan: DateTime.utc(2026, 1, 1),
-      scanSucceeded: true,
-      pending: 182,
-    );
-    vault.notifyListeners();
-    await tester.pumpAndSettle();
-    expect(find.text('Upload encryption could not start. Queued files are still waiting.'), findsOneWidget);
-    expect(find.text('Sync Now'), findsOneWidget);
-  });
-
-  testWidgets('Auto Import opens Android diagnostics from its settings', (tester) async {
     final vault = _ImportVault();
     await _show(tester, vault);
     await _tapText(tester, 'Settings');

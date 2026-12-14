@@ -16,6 +16,10 @@ import 'driver.dart';
 import 'models.dart';
 
 class DeviceServices {
+  static bool get supportsDeviceUnlock => Platform.isAndroid || Platform.isIOS;
+  static bool get supportsPasskeys => supportsDeviceUnlock;
+  static bool get supportsShareSheet => !Platform.isLinux;
+
   static const _platform = MethodChannel('app.blackpirate.kagaz/device');
   static const _iosDeviceOnly = IOSOptions(
     accessibility: KeychainAccessibility.unlocked_this_device,
@@ -62,12 +66,20 @@ class DeviceServices {
   Future<void> setVaultState(String? value) => value == null
       ? _storage.delete(key: 'vault-state-v1')
       : _storage.write(key: 'vault-state-v1', value: value);
-  Future<String?> cachedKey(String account) =>
-      _biometricStorage.read(key: 'vault.$account');
-  Future<void> setCachedKey(String account, String? value) => value == null
-      ? _biometricStorage.delete(key: 'vault.$account')
-      : _biometricStorage.write(key: 'vault.$account', value: value);
+  Future<String?> cachedKey(String account) => supportsDeviceUnlock
+      ? _biometricStorage.read(key: 'vault.$account')
+      : Future.value();
+  Future<void> setCachedKey(String account, String? value) async {
+    if (!supportsDeviceUnlock) return;
+    if (value == null) {
+      await _biometricStorage.delete(key: 'vault.$account');
+    } else {
+      await _biometricStorage.write(key: 'vault.$account', value: value);
+    }
+  }
+
   Future<bool> biometricsAvailable() async {
+    if (!supportsDeviceUnlock) return false;
     try {
       final enrolled = await LocalAuthentication().getAvailableBiometrics();
       return Platform.isIOS
@@ -79,7 +91,8 @@ class DeviceServices {
   }
 
   Future<bool> cacheEnabled(String account) async =>
-      await _preferences.getBool('biometric.$account') ?? false;
+      supportsDeviceUnlock &&
+      (await _preferences.getBool('biometric.$account') ?? false);
   Future<void> setCacheEnabled(String account, bool enabled) =>
       _preferences.setBool('biometric.$account', enabled);
   Future<bool> screenLockAvailable() async {
@@ -101,6 +114,7 @@ class DeviceServices {
       _preferences.setBool('screenLock.$account', enabled);
 
   Future<Uint8List?> screenLockKey(String account) async {
+    if (!supportsDeviceUnlock) return null;
     if (Platform.isAndroid) {
       return _platform.invokeMethod<Uint8List>('readScreenLockKey', {'account': account});
     }
@@ -109,6 +123,7 @@ class DeviceServices {
   }
 
   Future<void> setScreenLockKey(String account, Uint8List? key) async {
+    if (!supportsDeviceUnlock) return;
     if (Platform.isAndroid) {
       await _platform.invokeMethod<void>(
         key == null ? 'deleteScreenLockKey' : 'writeScreenLockKey',
@@ -138,6 +153,11 @@ class DeviceServices {
       _preferences.setString('appearance', setting.name);
 
   Future<Json> usePasskey(Json options, {required bool register}) async {
+    if (!supportsPasskeys) {
+      throw const VaultException(
+        'Passkeys require the Android or iOS app. Use an account with a username and password on Linux.',
+      );
+    }
     try {
       if (register) {
         final result = await _passkeys.register(
@@ -183,11 +203,14 @@ class DeviceServices {
   }
 
   Future<Directory> previews() async {
-    final temp = await getTemporaryDirectory();
+    final temp = Platform.isLinux
+        ? await getApplicationCacheDirectory()
+        : await getTemporaryDirectory();
     return Directory('${temp.path}/kagaz-previews').create(recursive: true);
   }
 
   Future<void> clearShares() async {
+    if (Platform.isLinux) return;
     final temp = await getTemporaryDirectory();
     final directory = Directory('${temp.path}/share_plus');
     if (await directory.exists()) await directory.delete(recursive: true);
@@ -208,7 +231,7 @@ class DeviceServices {
       rethrow;
     } on Exception {
       throw const VaultException(
-        'The selected file could not be read. Choose it again from Files.',
+        'The selected file could not be read. Choose it again from the file picker.',
       );
     }
   }
@@ -288,11 +311,17 @@ class DeviceServices {
   }
 
   Future<void> share(File file, Attachment attachment, Rect? origin) async {
+    final filename = safeFilename(attachment.filename, attachment.kind);
+    if (Platform.isLinux) {
+      final destination = await getSaveLocation(suggestedName: filename);
+      if (destination != null) await file.copy(destination.path);
+      return;
+    }
     await SharePlus.instance.share(
       ShareParams(
         files: [XFile(file.path, mimeType: attachment.mime)],
         sharePositionOrigin: origin ?? const Rect.fromLTWH(1, 1, 1, 1),
-        fileNameOverrides: [safeFilename(attachment.filename, attachment.kind)],
+        fileNameOverrides: [filename],
       ),
     );
   }

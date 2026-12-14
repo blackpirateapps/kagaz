@@ -10,7 +10,7 @@ Future<({String? name})?> pickAttachmentSection(
   String title,
   Map<String?, int> counts, {
   ({String? name})? current,
-}) => showCupertinoModalPopup<({String? name})>(
+}) => showVaultPopup<({String? name})>(
   context: context,
   semanticsDismissible: true,
   builder: (context) {
@@ -239,82 +239,81 @@ class _AttachmentSectionsPageState extends State<AttachmentSectionsPage> {
         ),
       ),
       child: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-          children: [
-            Semantics(
-              header: true,
-              child: Text(
-                'Attachment Sections',
-                style: TextStyle(
-                  color: p.label,
-                  fontSize: 30,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-            if (_error case final message?) ErrorText(message),
-            if (_saving)
+        child: ReadableWidth(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+            children: [
               Semantics(
-                label: 'Saving attachment sections',
-                liveRegion: true,
-                child: const CupertinoActivityIndicator(),
-              ),
-            const SizedBox(height: 20),
-            const SectionTitle('Sections'),
-            const SizedBox(height: 8),
-            Group(
-              indent: 48,
-              children: [
-                for (final section in _sections)
-                  Builder(
-                    builder: (anchor) => VaultRow(
-                      title: section,
-                      subtitle: fileCount(counts[section]!),
-                      leading: Icon(CupertinoIcons.folder, color: p.blue),
-                      trailing: Icon(
-                        CupertinoIcons.ellipsis,
-                        color: p.secondary,
-                        size: 20,
-                      ),
-                      onTap: editable
-                          ? () => _editSection(anchor, section)
-                          : null,
-                    ),
+                header: true,
+                child: Text(
+                  'Attachment Sections',
+                  style: TextStyle(
+                    color: p.label,
+                    fontSize: 30,
+                    fontWeight: FontWeight.w700,
                   ),
-                VaultRow(
-                  title: 'Add Section',
-                  leading: Icon(CupertinoIcons.plus_circle, color: p.blue),
-                  onTap: editable ? _nameSection : null,
                 ),
-              ],
-            ),
-            if (_sections.isNotEmpty &&
-                widget.document.attachments.isNotEmpty) ...[
-              const SizedBox(height: 22),
-              const SectionTitle('Assign Attachments'),
+              ),
+              if (_error case final message?) ErrorText(message),
+              if (_saving)
+                Semantics(
+                  label: 'Saving attachment sections',
+                  liveRegion: true,
+                  child: const CupertinoActivityIndicator(),
+                ),
+              const SizedBox(height: 20),
+              const SectionTitle('Sections'),
               const SizedBox(height: 8),
               Group(
                 indent: 48,
                 children: [
-                  for (final file in widget.document.attachments)
-                    VaultRow(
-                      title: file.label,
-                      subtitle: _assignments[file.id] ?? 'Unfiled',
-                      leading: Icon(
-                        switch (file.kind) {
+                  for (final section in _sections)
+                    Builder(
+                      builder: (anchor) => VaultRow(
+                        title: section,
+                        subtitle: fileCount(counts[section]!),
+                        leading: Icon(CupertinoIcons.folder, color: p.blue),
+                        trailing: Icon(
+                          CupertinoIcons.ellipsis,
+                          color: p.secondary,
+                          size: 20,
+                        ),
+                        onTap: editable
+                            ? () => _editSection(anchor, section)
+                            : null,
+                      ),
+                    ),
+                  VaultRow(
+                    title: 'Add Section',
+                    leading: Icon(CupertinoIcons.plus_circle, color: p.blue),
+                    onTap: editable ? _nameSection : null,
+                  ),
+                ],
+              ),
+              if (_sections.isNotEmpty &&
+                  widget.document.attachments.isNotEmpty) ...[
+                const SizedBox(height: 22),
+                const SectionTitle('Assign Attachments'),
+                const SizedBox(height: 8),
+                Group(
+                  indent: 48,
+                  children: [
+                    for (final file in widget.document.attachments)
+                      VaultRow(
+                        title: file.label,
+                        subtitle: _assignments[file.id] ?? 'Unfiled',
+                        leading: Icon(switch (file.kind) {
                           FileKind.pdf => CupertinoIcons.doc_text,
                           FileKind.other => CupertinoIcons.doc,
                           _ => CupertinoIcons.photo,
-                        },
-                        color: p.secondary,
+                        }, color: p.secondary),
+                        onTap: editable ? () => _move(file) : null,
                       ),
-                      onTap: editable ? () => _move(file) : null,
-                    ),
-                ],
-              ),
+                  ],
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

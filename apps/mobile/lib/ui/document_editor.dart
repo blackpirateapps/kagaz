@@ -116,7 +116,7 @@ class _DocumentEditorState extends State<DocumentEditor>
     if (_busy || ModalRoute.of(context)?.isCurrent != true) return;
     FocusManager.instance.primaryFocus?.unfocus();
     _hideFields();
-    final result = await showCupertinoModalPopup<_FieldSheetResult>(
+    final result = await showVaultPopup<_FieldSheetResult>(
       context: context,
       builder: (_) => _FieldSheet(field: field),
     );
@@ -273,95 +273,100 @@ class _DocumentEditorState extends State<DocumentEditor>
                 ),
         ),
         child: SafeArea(
-          child: ListView(
-            controller: _scroll,
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            children: [
-              if (_saveError case final error?) ...[
-                ErrorText(error),
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: CupertinoButton(
-                    padding: EdgeInsets.zero,
-                    minimumSize: const Size.square(44),
-                    onPressed: _busy
-                        ? null
-                        : (_conflict ? _reviewLatest : _save),
-                    child: Text(_conflict ? 'Review latest version' : 'Retry'),
-                  ),
-                ),
-              ],
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: Padding(
-                  padding: const EdgeInsetsDirectional.only(start: 4),
-                  child: CupertinoButton(
-                    padding: EdgeInsets.zero,
-                    onPressed: _busy ? null : _changeIcon,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconTile(icon, tone, size: 74),
-                        const SizedBox(width: 12),
-                        const Flexible(child: Text('Change Icon')),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 17),
-              _EditorInput(
-                label: 'Document name',
-                strongLabel: true,
-                error: _titleError,
-                child: _EditorTextField(
-                  controller: _title,
-                  maxLength: 160,
-                  enabled: !_busy,
-                  outlined: false,
-                  onChanged: (_) => setState(() => _titleError = null),
-                ),
-              ),
-              const SizedBox(height: 22),
-              const Padding(
-                padding: EdgeInsetsDirectional.only(start: 3),
-                child: SectionTitle('Fields'),
-              ),
-              const SizedBox(height: 10),
-              Group(
-                children: [
-                  for (final field in _fields)
-                    _EditorFieldRow(
-                      key: ValueKey(field.id),
-                      field: field,
-                      showAadhaarSuffix: _version.style == RecordStyle.aadhaar,
-                      revealed: _revealed.contains(field.id),
-                      edit: _busy ? null : () => _openField(field),
-                      toggle: _busy
+          child: ReadableWidth(
+            child: ListView(
+              controller: _scroll,
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              children: [
+                if (_saveError case final error?) ...[
+                  ErrorText(error),
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: CupertinoButton(
+                      padding: EdgeInsets.zero,
+                      minimumSize: const Size.square(44),
+                      onPressed: _busy
                           ? null
-                          : () => setState(() {
-                              final id = field.id!;
-                              if (!_revealed.remove(id)) _revealed.add(id);
-                            }),
-                    ),
-                  CupertinoButton(
-                    padding: const EdgeInsets.symmetric(horizontal: 15),
-                    minimumSize: const Size.fromHeight(50),
-                    onPressed: _busy || _fields.length >= _maxFields
-                        ? null
-                        : _openField,
-                    child: const Row(
-                      children: [
-                        Icon(CupertinoIcons.add, size: 21),
-                        SizedBox(width: 12),
-                        Expanded(child: Text('Add field')),
-                      ],
+                          : (_conflict ? _reviewLatest : _save),
+                      child: Text(
+                        _conflict ? 'Review latest version' : 'Retry',
+                      ),
                     ),
                   ),
                 ],
-              ),
-            ],
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Padding(
+                    padding: const EdgeInsetsDirectional.only(start: 4),
+                    child: CupertinoButton(
+                      padding: EdgeInsets.zero,
+                      onPressed: _busy ? null : _changeIcon,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconTile(icon, tone, size: 74),
+                          const SizedBox(width: 12),
+                          const Flexible(child: Text('Change Icon')),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 17),
+                _EditorInput(
+                  label: 'Document name',
+                  strongLabel: true,
+                  error: _titleError,
+                  child: _EditorTextField(
+                    controller: _title,
+                    maxLength: 160,
+                    enabled: !_busy,
+                    outlined: false,
+                    onChanged: (_) => setState(() => _titleError = null),
+                  ),
+                ),
+                const SizedBox(height: 22),
+                const Padding(
+                  padding: EdgeInsetsDirectional.only(start: 3),
+                  child: SectionTitle('Fields'),
+                ),
+                const SizedBox(height: 10),
+                Group(
+                  children: [
+                    for (final field in _fields)
+                      _EditorFieldRow(
+                        key: ValueKey(field.id),
+                        field: field,
+                        showAadhaarSuffix:
+                            _version.style == RecordStyle.aadhaar,
+                        revealed: _revealed.contains(field.id),
+                        edit: _busy ? null : () => _openField(field),
+                        toggle: _busy
+                            ? null
+                            : () => setState(() {
+                                final id = field.id!;
+                                if (!_revealed.remove(id)) _revealed.add(id);
+                              }),
+                      ),
+                    CupertinoButton(
+                      padding: const EdgeInsets.symmetric(horizontal: 15),
+                      minimumSize: const Size.fromHeight(50),
+                      onPressed: _busy || _fields.length >= _maxFields
+                          ? null
+                          : _openField,
+                      child: const Row(
+                        children: [
+                          Icon(CupertinoIcons.add, size: 21),
+                          SizedBox(width: 12),
+                          Expanded(child: Text('Add field')),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -551,7 +556,7 @@ class _FieldSheetState extends State<_FieldSheet> with WidgetsBindingObserver {
   Future<void> _chooseDate() async {
     FocusManager.instance.primaryFocus?.unfocus();
     var date = _parseDate(_value.text) ?? DateTime.now();
-    final selected = await showCupertinoModalPopup<DateTime>(
+    final selected = await showVaultPopup<DateTime>(
       context: context,
       builder: (context) => VaultSheet(
         title: 'Choose Date',

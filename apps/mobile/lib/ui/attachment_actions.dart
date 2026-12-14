@@ -150,6 +150,7 @@ class _AttachmentActionRowState extends State<AttachmentActionRow> {
             Expanded(
               child: GestureDetector(
                 onLongPress: _enabled ? _openMenu : null,
+                onSecondaryTap: _enabled ? _openMenu : null,
                 child: VaultRow(
                   title: attachment.label,
                   subtitle: attachment.subtitle,
@@ -202,27 +203,34 @@ class _PropertiesPage extends StatelessWidget {
       backgroundColor: Palette(context).canvas,
       navigationBar: const CupertinoNavigationBar(middle: Text('Properties')),
       child: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            Group(children: [
-              VaultRow(title: 'Label', subtitle: attachment.label),
-              VaultRow(title: 'Filename', subtitle: attachment.filename),
-              VaultRow(title: 'File type', subtitle: attachment.mime),
-              VaultRow(title: 'Size', subtitle: formatBytes(attachment.size)),
-              if (attachment.dimensions case final dimensions?)
-                VaultRow(
-                  title: 'Dimensions',
-                  subtitle: '${dimensions.width} × ${dimensions.height} px',
-                ),
-              VaultRow(
-                title: 'Upload time',
-                subtitle: timestamp == null
-                    ? 'Unknown'
-                    : '${timestamp.substring(0, 10)} · ${timestamp.substring(11, 16)}',
+        child: ReadableWidth(
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Group(
+                children: [
+                  VaultRow(title: 'Label', subtitle: attachment.label),
+                  VaultRow(title: 'Filename', subtitle: attachment.filename),
+                  VaultRow(title: 'File type', subtitle: attachment.mime),
+                  VaultRow(
+                    title: 'Size',
+                    subtitle: formatBytes(attachment.size),
+                  ),
+                  if (attachment.dimensions case final dimensions?)
+                    VaultRow(
+                      title: 'Dimensions',
+                      subtitle: '${dimensions.width} × ${dimensions.height} px',
+                    ),
+                  VaultRow(
+                    title: 'Upload time',
+                    subtitle: timestamp == null
+                        ? 'Unknown'
+                        : '${timestamp.substring(0, 10)} · ${timestamp.substring(11, 16)}',
+                  ),
+                ],
               ),
-            ]),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -270,29 +278,37 @@ class _DestinationPage extends StatelessWidget {
         builder: (context, _) {
           final documents = driver.documents.toList()
             ..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
-          return ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              Group(children: [
-                VaultRow(
-                  title: 'New Document',
-                  leading: const Icon(CupertinoIcons.add),
-                  onTap: () => _choose(context, null),
-                ),
-              ]),
-              if (documents.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                const SectionTitle('Existing Documents'),
-                Group(children: [
-                  for (final document in documents)
+          return ReadableWidth(
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                Group(
+                  children: [
                     VaultRow(
-                      title: document.title,
-                      subtitle: document.id == source.id ? 'Current document' : document.category.label,
-                      onTap: () => _choose(context, document),
+                      title: 'New Document',
+                      leading: const Icon(CupertinoIcons.add),
+                      onTap: () => _choose(context, null),
                     ),
-                ]),
+                  ],
+                ),
+                if (documents.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  const SectionTitle('Existing Documents'),
+                  Group(
+                    children: [
+                      for (final document in documents)
+                        VaultRow(
+                          title: document.title,
+                          subtitle: document.id == source.id
+                              ? 'Current document'
+                              : document.category.label,
+                          onTap: () => _choose(context, document),
+                        ),
+                    ],
+                  ),
+                ],
               ],
-            ],
+            ),
           );
         },
       ),
@@ -380,38 +396,47 @@ class _DestinationSectionPageState extends State<_DestinationSectionPage> {
         ),
       ),
       child: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            if (document == null) ...[
-              CupertinoTextField(
-                controller: _title,
-                placeholder: 'Document title',
-                maxLength: 160,
-                onChanged: (_) => setState(() {}),
+        child: ReadableWidth(
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              if (document == null) ...[
+                CupertinoTextField(
+                  controller: _title,
+                  placeholder: 'Document title',
+                  maxLength: 160,
+                  onChanged: (_) => setState(() {}),
+                ),
+                const SizedBox(height: 16),
+              ] else
+                SectionTitle(document.title),
+              Group(
+                children: [
+                  for (final section in <String?>[null, ...sections])
+                    _option(
+                      section ?? 'Unfiled',
+                      !_newSection && _section == section,
+                      () {
+                        _section = section;
+                        _newSection = false;
+                      },
+                    ),
+                  _option('New Section', _newSection, () => _newSection = true),
+                ],
               ),
-              const SizedBox(height: 16),
-            ] else
-              SectionTitle(document.title),
-            Group(children: [
-              for (final section in <String?>[null, ...sections])
-                _option(section ?? 'Unfiled', !_newSection && _section == section, () {
-                  _section = section;
-                  _newSection = false;
-                }),
-              _option('New Section', _newSection, () => _newSection = true),
-            ]),
-            if (_newSection) ...[
-              const SizedBox(height: 12),
-              CupertinoTextField(
-                controller: _sectionName,
-                placeholder: 'Section name',
-                maxLength: 80,
-                onChanged: (_) => setState(() {}),
-              ),
-              if (duplicate) const ErrorText('A section already has that name.'),
+              if (_newSection) ...[
+                const SizedBox(height: 12),
+                CupertinoTextField(
+                  controller: _sectionName,
+                  placeholder: 'Section name',
+                  maxLength: 80,
+                  onChanged: (_) => setState(() {}),
+                ),
+                if (duplicate)
+                  const ErrorText('A section already has that name.'),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -456,18 +481,20 @@ class _RenameAttachmentPageState extends State<RenameAttachmentPage> {
       ),
     ),
     child: SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          CupertinoTextField(
-            controller: _name,
-            placeholder: 'Attachment label',
-            autofocus: true,
-            maxLength: 180,
-            onChanged: (_) => setState(() {}),
-            padding: const EdgeInsets.all(14),
-          ),
-        ],
+      child: ReadableWidth(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            CupertinoTextField(
+              controller: _name,
+              placeholder: 'Attachment label',
+              autofocus: true,
+              maxLength: 180,
+              onChanged: (_) => setState(() {}),
+              padding: const EdgeInsets.all(14),
+            ),
+          ],
+        ),
       ),
     ),
   );

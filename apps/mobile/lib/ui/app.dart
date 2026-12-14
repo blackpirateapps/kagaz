@@ -157,8 +157,21 @@ class _VaultHome extends StatefulWidget {
 }
 
 class _VaultHomeState extends State<_VaultHome> {
+  final _navigationFocus = FocusNode(debugLabel: 'Vault navigation');
   int _tab = 0;
   bool _autoImport = false, _inboxFromVault = false;
+
+  static const _destinations = [
+    (0, CupertinoIcons.lock, CupertinoIcons.lock_fill, 'Vault'),
+    (1, CupertinoIcons.tray, CupertinoIcons.tray_fill, 'Inbox'),
+    (2, CupertinoIcons.gear_alt, CupertinoIcons.gear_alt_fill, 'Settings'),
+  ];
+
+  @override
+  void dispose() {
+    _navigationFocus.dispose();
+    super.dispose();
+  }
 
   void _openAutoImport() => setState(() {
     _autoImport = true;
@@ -166,7 +179,7 @@ class _VaultHomeState extends State<_VaultHome> {
   });
 
   void _switchTab(int tab, {bool fromVault = false}) {
-    FocusManager.instance.primaryFocus?.unfocus();
+    _navigationFocus.requestFocus();
     setState(() {
       _tab = tab;
       _inboxFromVault = tab == 1 && fromVault;
@@ -176,6 +189,7 @@ class _VaultHomeState extends State<_VaultHome> {
   @override
   Widget build(BuildContext context) {
     final p = Palette(context);
+    final wide = MediaQuery.sizeOf(context).width >= wideWindowWidth;
     return PopScope(
       canPop: !(_tab == 2 && _autoImport) && !(_tab == 1 && _inboxFromVault),
       onPopInvokedWithResult: (popped, _) {
@@ -188,148 +202,257 @@ class _VaultHomeState extends State<_VaultHome> {
       },
       child: CupertinoPageScaffold(
         backgroundColor: p.canvas,
-        child: Column(
-          children: [
-            Expanded(
-              child: IndexedStack(
-                index: _tab,
-                children: [
-                  VaultList(
-                    driver: widget.driver,
-                    openInbox: () => _switchTab(1, fromVault: true),
-                  ),
-                  InboxScreen(
-                    driver: widget.driver,
-                    active: _tab == 1,
-                    openSettings: _openAutoImport,
-                    backToVault: _inboxFromVault ? () => _switchTab(0) : null,
-                  ),
-                  IndexedStack(
-                    index: _autoImport ? 1 : 0,
+        child: CallbackShortcuts(
+          bindings: {
+            if (wide) ...{
+              const SingleActivator(
+                LogicalKeyboardKey.digit1,
+                control: true,
+              ): () =>
+                  _switchTab(0),
+              const SingleActivator(
+                LogicalKeyboardKey.digit2,
+                control: true,
+              ): () =>
+                  _switchTab(1),
+              const SingleActivator(
+                LogicalKeyboardKey.digit3,
+                control: true,
+              ): () =>
+                  _switchTab(2),
+              const SingleActivator(LogicalKeyboardKey.keyL, control: true):
+                  widget.driver.lock,
+            },
+          },
+          child: Focus(
+            focusNode: _navigationFocus,
+            autofocus: wide,
+            child: Row(
+              children: [
+                if (wide) _sidebar(context, p),
+                Expanded(
+                  key: const ValueKey('vault-content'),
+                  child: Column(
                     children: [
-                      Settings(
-                        driver: widget.driver,
-                        openAutoImport: _openAutoImport,
-                      ),
-                      AutoImportScreen(
-                        driver: widget.driver,
-                        active: _tab == 2 && _autoImport,
-                        back: () => setState(() => _autoImport = false),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: p.tab,
-                border: Border(
-                  top: BorderSide(
-                    color: p.separator,
-                    width: 1 / MediaQuery.devicePixelRatioOf(context),
-                  ),
-                ),
-                borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(16),
-                ),
-              ),
-              child: SafeArea(
-                top: false,
-                minimum: const EdgeInsets.fromLTRB(21, 5, 21, 5),
-                child: Row(
-                  children: [
-                    for (final (index, icon, selectedIcon, label) in [
-                      (
-                        0,
-                        CupertinoIcons.lock,
-                        CupertinoIcons.lock_fill,
-                        'Vault',
-                      ),
-                      (
-                        1,
-                        CupertinoIcons.tray,
-                        CupertinoIcons.tray_fill,
-                        'Inbox',
-                      ),
-                      (
-                        2,
-                        CupertinoIcons.gear_alt,
-                        CupertinoIcons.gear_alt_fill,
-                        'Settings',
-                      ),
-                    ])
                       Expanded(
-                        child: Semantics(
-                          selected: _tab == index,
-                          child: CupertinoButton(
-                            key: ValueKey('vault-tab-$index'),
-                            padding: EdgeInsets.zero,
-                            minimumSize: const Size.fromHeight(48),
-                            onPressed: () => _switchTab(index),
-                            child: Container(
-                              constraints: const BoxConstraints(minHeight: 48),
-                              width:
-                                  MediaQuery.textScalerOf(context).scale(12) >
-                                      17
-                                  ? double.infinity
-                                  : 82,
-                              padding: const EdgeInsets.symmetric(vertical: 3),
-                              decoration: BoxDecoration(
-                                color: _tab == index
-                                    ? p.blueTint
-                                    : const Color(0x00000000),
-                                borderRadius: BorderRadius.circular(14),
+                        child: IndexedStack(
+                          index: _tab,
+                          children: [
+                            ExcludeFocus(
+                              excluding: _tab != 0,
+                              child: VaultList(
+                                active: _tab == 0,
+                                driver: widget.driver,
+                                openInbox: wide
+                                    ? null
+                                    : () => _switchTab(1, fromVault: true),
                               ),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
+                            ),
+                            ExcludeFocus(
+                              excluding: _tab != 1,
+                              child: InboxScreen(
+                                driver: widget.driver,
+                                active: _tab == 1,
+                                openSettings: _openAutoImport,
+                                backToVault: !wide && _inboxFromVault
+                                    ? () => _switchTab(0)
+                                    : null,
+                              ),
+                            ),
+                            ExcludeFocus(
+                              excluding: _tab != 2,
+                              child: IndexedStack(
+                                index: _autoImport ? 1 : 0,
                                 children: [
-                                  Stack(
-                                    clipBehavior: Clip.none,
-                                    children: [
-                                      Icon(
-                                        _tab == index ? selectedIcon : icon,
-                                        size: 25,
-                                        color: _tab == index
-                                            ? p.blue
-                                            : p.secondary,
-                                      ),
-                                      if (index == 1 &&
-                                          widget.driver.inboxCount > 0)
-                                        PositionedDirectional(
-                                          end: -20,
-                                          top: -6,
-                                          child: CountBadge(
-                                            widget.driver.inboxCount,
-                                          ),
-                                        ),
-                                    ],
+                                  ExcludeFocus(
+                                    excluding: _autoImport,
+                                    child: Settings(
+                                      driver: widget.driver,
+                                      openAutoImport: _openAutoImport,
+                                    ),
                                   ),
-                                  Text(
-                                    label,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: _tab == index
-                                          ? FontWeight.w700
-                                          : FontWeight.w400,
-                                      color: _tab == index
-                                          ? p.blue
-                                          : p.secondary,
+                                  ExcludeFocus(
+                                    excluding: !_autoImport,
+                                    child: AutoImportScreen(
+                                      driver: widget.driver,
+                                      active: _tab == 2 && _autoImport,
+                                      back: () =>
+                                          setState(() => _autoImport = false),
                                     ),
                                   ),
                                 ],
                               ),
                             ),
-                          ),
+                          ],
                         ),
                       ),
-                  ],
+                      if (!wide) _tabBar(context, p),
+                    ],
+                  ),
                 ),
-              ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
   }
+
+  Widget _tabBar(BuildContext context, Palette p) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: p.tab,
+      border: Border(
+        top: BorderSide(
+          color: p.separator,
+          width: 1 / MediaQuery.devicePixelRatioOf(context),
+        ),
+      ),
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+    ),
+    child: SafeArea(
+      top: false,
+      minimum: const EdgeInsets.fromLTRB(21, 5, 21, 5),
+      child: Row(
+        children: [
+          for (final (index, icon, selectedIcon, label) in _destinations)
+            Expanded(
+              child: Semantics(
+                selected: _tab == index,
+                child: CupertinoButton(
+                  key: ValueKey('vault-tab-$index'),
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size.fromHeight(48),
+                  onPressed: () => _switchTab(index),
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    width: MediaQuery.textScalerOf(context).scale(12) > 17
+                        ? double.infinity
+                        : 82,
+                    padding: const EdgeInsets.symmetric(vertical: 3),
+                    decoration: BoxDecoration(
+                      color: _tab == index
+                          ? p.blueTint
+                          : const Color(0x00000000),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            Icon(
+                              _tab == index ? selectedIcon : icon,
+                              size: 25,
+                              color: _tab == index ? p.blue : p.secondary,
+                            ),
+                            if (index == 1 && widget.driver.inboxCount > 0)
+                              PositionedDirectional(
+                                end: -20,
+                                top: -6,
+                                child: CountBadge(widget.driver.inboxCount),
+                              ),
+                          ],
+                        ),
+                        Text(
+                          label,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: _tab == index
+                                ? FontWeight.w700
+                                : FontWeight.w400,
+                            color: _tab == index ? p.blue : p.secondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _sidebar(BuildContext context, Palette p) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: p.tab,
+      border: BorderDirectional(end: BorderSide(color: p.separator)),
+    ),
+    child: SafeArea(
+      child: SizedBox(
+        width: 204,
+        child: ListView(
+          primary: false,
+          padding: const EdgeInsets.fromLTRB(12, 20, 12, 12),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 20),
+              child: Row(
+                children: [
+                  const IconTile(
+                    CupertinoIcons.lock_shield,
+                    TileTone.blue,
+                    size: 34,
+                  ),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Text(
+                      'Kagaz',
+                      style: TextStyle(
+                        fontSize: 21,
+                        fontWeight: FontWeight.w700,
+                        color: p.label,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            for (final (index, icon, selectedIcon, label) in _destinations)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Semantics(
+                  selected: _tab == index,
+                  child: CupertinoButton(
+                    key: ValueKey('vault-tab-$index'),
+                    borderRadius: BorderRadius.circular(10),
+                    color: _tab == index ? p.blueTint : null,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    onPressed: () => _switchTab(index),
+                    child: Row(
+                      children: [
+                        Icon(
+                          _tab == index ? selectedIcon : icon,
+                          size: 20,
+                          color: _tab == index ? p.blue : p.secondary,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            label,
+                            style: TextStyle(
+                              color: _tab == index ? p.blue : p.label,
+                              fontWeight: _tab == index
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                            ),
+                          ),
+                        ),
+                        if (index == 1 && widget.driver.inboxCount > 0)
+                          CountBadge(widget.driver.inboxCount),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
 }
