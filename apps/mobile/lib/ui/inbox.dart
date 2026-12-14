@@ -5,6 +5,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import '../vault/driver.dart';
 import '../vault/import_models.dart';
 import '../vault/models.dart';
+import 'anchored_menu.dart';
 import 'attachment_thumbnail.dart';
 import 'design.dart';
 import 'documents.dart';
@@ -27,9 +28,28 @@ class InboxScreen extends StatefulWidget {
   State<InboxScreen> createState() => _InboxScreenState();
 }
 
-class _InboxScreenState extends State<InboxScreen> {
+class _InboxScreenState extends State<InboxScreen>
+    with TickerProviderStateMixin {
   final _selected = <String>{};
   final _scroll = ScrollController();
+  late final _entrance = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 240),
+    value: 1,
+  );
+  late final _content = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 200),
+    value: 1,
+  );
+  late final _entranceOffset = _entrance
+      .drive(CurveTween(curve: Curves.easeOutCubic))
+      .drive(Tween(begin: const Offset(0, 0.018), end: Offset.zero));
+  late final _contentOpacity = _content
+      .drive(CurveTween(curve: Curves.easeOut))
+      .drive(Tween(begin: 0.72, end: 1.0));
+  bool _reduceMotion = false;
+  bool _revealedFiles = false;
   Timer? _statusTimer;
   bool _selecting = false, _busy = false;
   String? _error;
@@ -41,13 +61,48 @@ class _InboxScreenState extends State<InboxScreen> {
   void initState() {
     super.initState();
     _scroll.addListener(_loadAhead);
+    driver.addListener(_revealFiles);
     _watchStatus();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduceMotion = MediaQuery.reduceMotionOf(context);
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    _reduceMotion = reduceMotion || disableAnimations;
+    if (_reduceMotion) {
+      _entrance.value = 1;
+      _content.value = 1;
+    }
+    _revealFiles();
   }
 
   @override
   void didUpdateWidget(covariant InboxScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.active != widget.active) _watchStatus();
+    if (oldWidget.driver != driver) {
+      oldWidget.driver.removeListener(_revealFiles);
+      driver.addListener(_revealFiles);
+    }
+    if (oldWidget.active != widget.active) {
+      _watchStatus();
+      _revealedFiles = false;
+      if (widget.active && !_reduceMotion) {
+        _entrance.forward(from: 0);
+      } else {
+        _entrance.value = 1;
+        _content.value = 1;
+      }
+    }
+    _revealFiles();
+  }
+
+  void _revealFiles() {
+    if (!widget.active || _revealedFiles || driver.inbox.isEmpty) return;
+    // A visit may start with cached files or wait for the first response.
+    _revealedFiles = true;
+    if (!_reduceMotion) _content.forward(from: 0);
   }
 
   void _loadAhead() {
@@ -84,6 +139,9 @@ class _InboxScreenState extends State<InboxScreen> {
 
   @override
   void dispose() {
+    driver.removeListener(_revealFiles);
+    _entrance.dispose();
+    _content.dispose();
     _statusTimer?.cancel();
     _scroll.dispose();
     super.dispose();
@@ -94,7 +152,7 @@ class _InboxScreenState extends State<InboxScreen> {
     _error = null;
     if (!_selected.remove(file.id)) {
       if (_selected.length == 25) {
-        _error = 'Organize up to 25 files at a time.';
+        _error = 'Select up to 25 files at a time.';
       } else {
         _selected.add(file.id);
       }
@@ -107,16 +165,45 @@ class _InboxScreenState extends State<InboxScreen> {
     _error = null;
   });
 
-  Future<void> _menu() async {
-    final action = await choices(context, 'Inbox', [
-      if (_selecting && driver.inbox.isNotEmpty)
-        driver.inbox.length > 25 ? 'Select first 25 files' : 'Select All',
-      if (_selecting && _selected.isNotEmpty) 'Clear Selection',
-      'Refresh Inbox',
-      'Manage Auto Import',
-    ], (action) => action);
-    if (!mounted || action == null) return;
-    if (action.startsWith('Select')) {
+  Future<void> _deleteSelected() async {
+    if (_busy || !_selecting) return;
+    final files = driver.inbox
+        .where((file) => _selected.contains(file.id))
+        .toList();
+    if (files.isEmpty) return;
+    setState(() => _busy = true);
+    var deleted = 0;
+    try {
+      final confirmed = await confirm(
+        context,
+        'Delete ${fileCount(files.length)}?',
+        'This permanently removes the selected copies from the Inbox.',
+        'Delete',
+      );
+      if (!confirmed || !mounted) return;
+      setState(() => _error = null);
+      for (final file in files) {
+        if (!mounted || driver.stage != VaultStage.open) return;
+        await driver.deleteInbox(file);
+        deleted++;
+        if (mounted) setState(() => _selected.remove(file.id));
+      }
+      if (mounted) _cancelSelection();
+    } on VaultException catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = deleted == 0
+              ? error.message
+              : '${fileCount(deleted)} deleted. ${error.message}';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _runMenuAction(String action) async {
+    if (action == 'Select All') {
       setState(() {
         final ids = driver.inbox.map((file) => file.id).toSet();
         _selected
@@ -248,7 +335,7 @@ class _InboxScreenState extends State<InboxScreen> {
       if (widget.active && driver.hasMoreImports && !driver.inboxLoading) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _loadAhead());
       }
-      return ColoredBox(
+      final content = ColoredBox(
         color: p.canvas,
         child: SafeArea(
           bottom: false,
@@ -271,14 +358,7 @@ class _InboxScreenState extends State<InboxScreen> {
                         children: [
                           Row(
                             children: [
-                              if (_selecting)
-                                CupertinoButton(
-                                  padding: const EdgeInsets.only(right: 6),
-                                  minimumSize: const Size.square(48),
-                                  onPressed: _cancelSelection,
-                                  child: const Text('Cancel'),
-                                )
-                              else if (widget.backToVault != null)
+                              if (!_selecting && widget.backToVault != null)
                                 CupertinoButton(
                                   padding: EdgeInsets.zero,
                                   minimumSize: const Size.square(48),
@@ -297,6 +377,9 @@ class _InboxScreenState extends State<InboxScreen> {
                               Expanded(
                                 child: _selecting
                                     ? Semantics(
+                                        container: true,
+                                        excludeSemantics: true,
+                                        label: '$count selected',
                                         liveRegion: true,
                                         child: Text(
                                           '$count selected',
@@ -321,14 +404,40 @@ class _InboxScreenState extends State<InboxScreen> {
                                     semanticLabel: 'Select files',
                                   ),
                                 ),
-                              CupertinoButton(
-                                padding: EdgeInsets.zero,
-                                minimumSize: const Size.square(48),
-                                onPressed: _menu,
-                                child: const Icon(
-                                  CupertinoIcons.ellipsis,
-                                  semanticLabel: 'Inbox actions',
-                                ),
+                              OverflowMenuButton<String>(
+                                key: const Key('inbox-actions'),
+                                label: 'Inbox actions',
+                                groups: [
+                                  [
+                                    if (_selecting && driver.inbox.isNotEmpty)
+                                      AnchoredMenuAction(
+                                        value: 'Select All',
+                                        label: driver.inbox.length > 25
+                                            ? 'Select first 25 files'
+                                            : 'Select All',
+                                        icon: CupertinoIcons.checkmark_square,
+                                      ),
+                                    if (_selecting && _selected.isNotEmpty)
+                                      const AnchoredMenuAction(
+                                        value: 'Clear Selection',
+                                        label: 'Clear Selection',
+                                        icon: CupertinoIcons.xmark_square,
+                                      ),
+                                  ],
+                                  const [
+                                    AnchoredMenuAction(
+                                      value: 'Refresh Inbox',
+                                      label: 'Refresh Inbox',
+                                      icon: CupertinoIcons.arrow_clockwise,
+                                    ),
+                                    AnchoredMenuAction(
+                                      value: 'Manage Auto Import',
+                                      label: 'Manage Auto Import',
+                                      icon: CupertinoIcons.gear,
+                                    ),
+                                  ],
+                                ],
+                                onSelected: _runMenuAction,
                               ),
                             ],
                           ),
@@ -388,7 +497,7 @@ class _InboxScreenState extends State<InboxScreen> {
                               ),
                             ),
                           ],
-                          if ((_error ?? driver.inboxError)
+                          if (((_selecting ? null : _error) ?? driver.inboxError)
                               case final message?) ...[
                             const SizedBox(height: 12),
                             ErrorText(message),
@@ -415,73 +524,76 @@ class _InboxScreenState extends State<InboxScreen> {
                         ],
                       ),
                     ),
-                    SliverPadding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      sliver: SliverList.builder(
-                        itemCount: entries.length,
-                        itemBuilder: (context, index) {
-                          final entry = entries[index];
-                          if (entry is DateTime) {
-                            return Padding(
-                              padding: EdgeInsets.only(
-                                top: index == 0 ? 2 : 18,
-                                bottom: 7,
-                              ),
-                              child: SectionTitle(_day(context, entry)),
-                            );
-                          }
-                          final (:file, :first, :last) =
-                              entry
-                                  as ({InboxFile file, bool first, bool last});
-                          return DecoratedBox(
-                            key: ValueKey(file.id),
-                            decoration: BoxDecoration(
-                              color: p.surface,
-                              borderRadius: BorderRadius.vertical(
-                                top: first
-                                    ? const Radius.circular(14)
-                                    : Radius.zero,
-                                bottom: last
-                                    ? const Radius.circular(14)
-                                    : Radius.zero,
-                              ),
-                            ),
-                            child: Column(
-                              children: [
-                                _InboxRow(
-                                  file: file,
-                                  thumbnail: AttachmentThumbnail(
-                                    driver: driver,
-                                    file: file.attachment,
-                                    active: widget.active,
-                                    fallback: fileIcon(file.attachment.kind),
-                                  ),
-                                  selecting: _selecting,
-                                  selected: _selected.contains(file.id),
-                                  onTap: _busy
-                                      ? null
-                                      : () => _selecting
-                                            ? _toggle(file)
-                                            : _preview(file),
-                                  onLongPress: _busy
-                                      ? null
-                                      : () => _toggle(file),
+                    SliverFadeTransition(
+                      opacity: _contentOpacity,
+                      sliver: SliverPadding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        sliver: SliverList.builder(
+                          itemCount: entries.length,
+                          itemBuilder: (context, index) {
+                            final entry = entries[index];
+                            if (entry is DateTime) {
+                              return Padding(
+                                padding: EdgeInsets.only(
+                                  top: index == 0 ? 2 : 18,
+                                  bottom: 7,
                                 ),
-                                if (!last)
-                                  Container(
-                                    margin: const EdgeInsets.only(
-                                      left: 14,
-                                      right: 12,
+                                child: SectionTitle(_day(context, entry)),
+                              );
+                            }
+                            final (:file, :first, :last) =
+                                entry
+                                    as ({InboxFile file, bool first, bool last});
+                            return DecoratedBox(
+                              key: ValueKey(file.id),
+                              decoration: BoxDecoration(
+                                color: p.surface,
+                                borderRadius: BorderRadius.vertical(
+                                  top: first
+                                      ? const Radius.circular(14)
+                                      : Radius.zero,
+                                  bottom: last
+                                      ? const Radius.circular(14)
+                                      : Radius.zero,
+                                ),
+                              ),
+                              child: Column(
+                                children: [
+                                  _InboxRow(
+                                    file: file,
+                                    thumbnail: AttachmentThumbnail(
+                                      driver: driver,
+                                      file: file.attachment,
+                                      active: widget.active,
+                                      fallback: fileIcon(file.attachment.kind),
                                     ),
-                                    height:
-                                        1 /
-                                        MediaQuery.devicePixelRatioOf(context),
-                                    color: p.separator,
+                                    selecting: _selecting,
+                                    selected: _selected.contains(file.id),
+                                    onTap: _busy
+                                        ? null
+                                        : () => _selecting
+                                              ? _toggle(file)
+                                              : _preview(file),
+                                    onLongPress: _busy
+                                        ? null
+                                        : () => _toggle(file),
                                   ),
-                              ],
-                            ),
-                          );
-                        },
+                                  if (!last)
+                                    Container(
+                                      margin: const EdgeInsets.only(
+                                        left: 14,
+                                        right: 12,
+                                      ),
+                                      height:
+                                          1 /
+                                          MediaQuery.devicePixelRatioOf(context),
+                                      color: p.separator,
+                                    ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
                       ),
                     ),
                     SliverToBoxAdapter(
@@ -495,7 +607,7 @@ class _InboxScreenState extends State<InboxScreen> {
                   ],
                 ),
               ),
-              if (files.isNotEmpty)
+              if (files.isNotEmpty || _selecting)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
                   child: SizedBox(
@@ -525,9 +637,44 @@ class _InboxScreenState extends State<InboxScreen> {
                     ),
                   ),
                 ),
+              if (_selecting)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                  child: Column(
+                    children: [
+                      if (_error case final message?) ErrorText(message),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _SelectionButton(
+                              label: 'Cancel',
+                              icon: CupertinoIcons.xmark,
+                              foreground: p.label,
+                              onPressed: _busy ? null : _cancelSelection,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _SelectionButton(
+                              label: 'Delete',
+                              icon: CupertinoIcons.trash,
+                              foreground: p.danger,
+                              onPressed: _busy || count == 0
+                                  ? null
+                                  : _deleteSelected,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
             ],
           ),
         ),
+      );
+      return ClipRect(
+        child: SlideTransition(position: _entranceOffset, child: content),
       );
     },
   );
@@ -539,6 +686,36 @@ class _InboxScreenState extends State<InboxScreen> {
     if (date == DateTime(now.year, now.month, now.day - 1)) return 'Yesterday';
     return CupertinoLocalizations.of(context).datePickerMediumDate(date);
   }
+}
+
+class _SelectionButton extends StatelessWidget {
+  const _SelectionButton({
+    required this.label,
+    required this.icon,
+    required this.foreground,
+    required this.onPressed,
+  });
+
+  final String label;
+  final IconData icon;
+  final Color foreground;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => CupertinoButton(
+    color: Palette(context).surface,
+    foregroundColor: foreground,
+    borderRadius: BorderRadius.circular(17),
+    minimumSize: const Size.fromHeight(48),
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+    onPressed: onPressed,
+    child: Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 6,
+      children: [Icon(icon, size: 19), Text(label)],
+    ),
+  );
 }
 
 class _InfoCard extends StatelessWidget {

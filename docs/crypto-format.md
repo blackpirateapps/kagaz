@@ -21,7 +21,7 @@ The vault ID is the stable account ID. Use the following purposes:
 | `document-key` | Vault key | Vault, document | Document key |
 | `document-details` | Document key | Vault, document | Title, category, style, optional `icon` override, fields, tags, notes, ordered attachment IDs |
 | `attachment-key` | Document key | Vault, document, attachment | Attachment key |
-| `attachment-metadata` | Document key | Vault, document, attachment | Label, original name, MIME type, plaintext byte length, optional integer `width` and `height` in pixels for JPEG and PNG |
+| `attachment-metadata` | Document key | Vault, document, attachment | Label, original name, MIME type, plaintext byte length, optional dimensions in pixels, optional integer `uploadedAt` in Unix milliseconds |
 | `attachment-file` | Attachment key | Vault, document, attachment | Secretstream AAD for every frame |
 
 The password envelope is a JSON object containing `version: 1`, `revision`, `salt`, `ops`, `mem`, and `wrapped`. Argon2id v1.3 uses a new 16-byte salt, **2 operations and 67,108,864 bytes** by default, with output length 32. The reader enforces version, positive 31-bit revision, exact salt and envelope lengths, ops 2–4, and memory 64–128 MiB before derivation. The passphrase is encoded as UTF-8 as entered. The KDF runs in a Dart isolate. The interactive parameters are pinned as a baseline. Performance on a representative low-end Android device remains to be measured.
@@ -38,6 +38,8 @@ Use libsodium's XChaCha20-Poly1305 secretstream over fixed maximum plaintext chu
 4. Exactly one empty FINAL message with the same AAD and a length of 17, encoded with its own four-byte length prefix. Reject trailing bytes and any other tags.
 
 The authenticated attachment metadata supplies the expected plaintext length. The frame sequence follows that length exactly. Expect a full 64 KiB message for each complete chunk and one shorter data message when needed before the FINAL message. Empty files are rejected. Keep decrypted output app-private and incomplete until all frames, finalization, exact length, EOF, and local type validation succeed. Then rename the verified file before opening it in a local renderer or sharing it.
+
+New manual uploads and copies record the device time when the upload is prepared. Moves preserve the original timestamp when available. Organizing an Inbox file stores its finalized upload time. Properties shows “Unknown” for older manual uploads and previously organized records without a stored timestamp.
 
 The fixed record fixture in `apps/mobile/test/crypto_test.dart` uses an independent libsodium known answer with a public test key and nonce. Production creation always uses fresh random keys and nonces.
 

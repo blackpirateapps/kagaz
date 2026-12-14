@@ -1,7 +1,7 @@
 import type { Client, Row } from '@libsql/client/web';
 import { consumeProof } from './auth.ts';
 import type { Session } from './auth.ts';
-import { all, body, cipher, fail, first, json, missing, now, number, opaque, page,
+import { all, body, cipher, fail, first, hash, json, missing, now, number, opaque, page,
   paged, passwordEnvelope, random, statement } from './common.ts';
 import type { Env } from './common.ts';
 
@@ -216,6 +216,78 @@ export async function upload(request: Request, env: Env, row: Row) {
   return json({uploaded: true});
 }
 
+async function transferAttachment(request: Request, db: Client, env: Env,
+    account: string, sourceDoc: string, stagedId: string) {
+  const data = await body(request);
+  const token = opaque(data.idempotency);
+  const sourceId = opaque(data.sourceId);
+  const sourceRevision = number(data.sourceRevision, 1, maxRevision);
+  const sourceDocumentRevision = number(data.sourceDocumentRevision, 1, maxRevision);
+  const destination = opaque(data.documentId);
+  const revision = number(data.expectedRevision, 0, maxRevision - 1);
+  const details = cipher(data.details);
+  const wrapped = revision === 0 ? cipher(data.wrappedKey, 96) : null;
+  const sourceDetails = data.sourceDetails === undefined ? null : cipher(data.sourceDetails);
+  if (sourceId === stagedId || (destination === sourceDoc && (sourceDetails || revision === 0))) {
+    return fail(400, 'invalid_body');
+  }
+  const receipt = await hash(JSON.stringify([
+    token, sourceDoc, sourceId, sourceRevision, sourceDocumentRevision,
+    destination, revision, details, wrapped, sourceDetails,
+  ]));
+  const staged = await first(db, `SELECT object_key, bytes FROM attachments
+    WHERE account_id=? AND document_id=? AND id=? AND idempotency=? AND state='reserved'`,
+  [account, sourceDoc, stagedId, token]);
+  const objectReady = staged &&
+    (await env.ATTACHMENTS.head(String(staged.object_key)))?.size === staged.bytes;
+  const tx = await db.transaction('write');
+  try {
+    const completed = (await tx.execute(statement(`SELECT * FROM attachments
+      WHERE account_id=? AND document_id=? AND id=? AND idempotency=? AND state='committed'`,
+    [account, destination, stagedId, receipt]))).rows[0];
+    if (!completed) {
+      if (!objectReady) return fail(409, 'object_missing');
+      const original = (await tx.execute(statement(`SELECT a.id ${joined}
+        WHERE ${belongs} AND a.state='committed' AND a.revision=? AND d.revision=?`,
+      [account, sourceDoc, sourceId, sourceRevision, sourceDocumentRevision]))).rows[0];
+      if (!original) return fail(409, 'revision_conflict');
+      const target = revision === 0
+        ? await tx.execute(statement(`INSERT INTO documents(account_id,id,wrapped_key,details,revision)
+          VALUES (?,?,?,?,1) ON CONFLICT DO NOTHING`, [account, destination, wrapped, details]))
+        : await tx.execute(statement(`UPDATE documents SET details=?,revision=revision+1
+          WHERE ${activeDocument} AND revision=?`, [details, account, destination, revision]));
+      if (!target.rowsAffected) return fail(409, 'revision_conflict');
+      const promoted = await tx.execute(statement(`UPDATE OR IGNORE attachments
+        SET document_id=?,idempotency=?,state='committed' WHERE account_id=? AND document_id=? AND id=?
+        AND idempotency=? AND state='reserved' AND expires_at>?`,
+      [destination, receipt, account, sourceDoc, stagedId, token, now()]));
+      if (!promoted.rowsAffected) return fail(409, 'revision_conflict');
+      if (sourceDetails) {
+        const source = await tx.execute(statement(`UPDATE documents SET details=?,revision=revision+1
+          WHERE ${activeDocument} AND revision=? AND revision<?`,
+        [sourceDetails, account, sourceDoc, sourceDocumentRevision, maxRevision]));
+        if (!source.rowsAffected) return fail(409, 'revision_conflict');
+        await tx.execute(statement(`UPDATE attachments SET state='deleted',metadata='',wrapped_key=''
+          WHERE account_id=? AND document_id=? AND id=?`, [account, sourceDoc, sourceId]));
+        await tx.execute(statement(`INSERT INTO storage_jobs(object_key,run_after)
+          SELECT object_key,? FROM attachments WHERE account_id=? AND document_id=? AND id=?
+          ON CONFLICT(object_key) DO NOTHING`, [now() + cleanupDelay, account, sourceDoc, sourceId]));
+      }
+    }
+    const target = (await tx.execute(statement(`SELECT ${recordColumns} FROM documents
+      WHERE ${activeDocument}`, [account, destination]))).rows[0];
+    if (!target) return missing();
+    const added = completed ?? (await tx.execute(statement(`SELECT * FROM attachments
+      WHERE account_id=? AND document_id=? AND id=?`, [account, destination, stagedId]))).rows[0];
+    const source = sourceDetails ? (await tx.execute(statement(`SELECT ${recordColumns} FROM documents
+      WHERE ${activeDocument}`, [account, sourceDoc]))).rows[0] : undefined;
+    await tx.commit();
+    return json({document: target, attachment: attachmentResult(added), source});
+  } finally {
+    tx.close();
+  }
+}
+
 export async function attachmentsRoute(request: Request, url: URL, db: Client, env: Env,
     account: string, doc: string, id?: string, action?: string) {
   opaque(doc);
@@ -230,6 +302,9 @@ export async function attachmentsRoute(request: Request, url: URL, db: Client, e
   if (!id && request.method === 'POST') return reserve(request, db, env, account, doc);
   if (!id) return missing();
   opaque(id);
+  if (action === 'transfer' && request.method === 'POST') {
+    return transferAttachment(request, db, env, account, doc, id);
+  }
   if (!action && request.method === 'DELETE') {
     await document(db, account, doc);
     const results = await db.batch([

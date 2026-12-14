@@ -1070,6 +1070,35 @@ class MobileVault extends VaultDriver {
       });
 
   @override
+  Future<void> transferAttachment(
+    VaultDocument source,
+    Attachment attachment,
+    VaultDocument destination, {
+    required bool copy,
+    String? section,
+  }) => _guard(() async {
+    final repo = _open;
+    final List<VaultDocument> updated;
+    try {
+      updated = await repo.transferAttachment(
+        source, attachment, destination, copy: copy, section: section,
+      );
+    } on EarlierAttachmentTransfer catch (earlier) {
+      repo.checkOpen();
+      for (final document in earlier.documents) {
+        _replace(document);
+      }
+      throw const VaultException(
+        'The earlier transfer finished. Choose this destination again.',
+      );
+    }
+    repo.checkOpen();
+    for (final document in updated) {
+      _replace(document);
+    }
+  });
+
+  @override
   Future<void> remove(String documentId, String attachmentId) =>
       _guard(() async {
         final repo = _open;

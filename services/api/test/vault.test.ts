@@ -357,6 +357,64 @@ test('deployed Worker bundle uses passkeys, enforces isolation, and preserves ci
   await call(doc, 'GET', alice.token, undefined, 404);
   await call('/v1/auth/signout', 'POST', cleanSession.token, {});
   await call('/v1/vault', 'GET', cleanSession.token, undefined, 401);
+  await t.test('attachment transfers check revisions and promote staged ciphertext atomically', async () => {
+    const sourceId = opaque(16);
+    const source = `/v1/documents/${sourceId}/attachments`;
+    await call('/v1/documents', 'POST', alice.token,
+      {id: sourceId, wrappedKey: opaque(72), details: opaque(100)}, 201);
+    const upload = async (commit: boolean) => {
+      const file = selection();
+      const bytes = randomBytes(file.bytes);
+      const route = `${source}/${file.id}`;
+      await call(source, 'POST', alice.token, file, 201);
+      await call(`${route}/upload`, 'PUT', alice.token, bytes);
+      if (commit) await call(`${route}/commit`, 'POST', alice.token, {});
+      return {file, route, bytes};
+    };
+    const original = await upload(true);
+    const copied = await upload(false);
+    const copy = {
+      idempotency: copied.file.idempotency,
+      sourceId: original.file.id,
+      sourceRevision: 1,
+      sourceDocumentRevision: 1,
+      documentId: sourceId,
+      expectedRevision: 1,
+      details: opaque(100),
+    };
+    await call(`${copied.route}/transfer`, 'POST', alice.token, copy);
+    assert.equal((await call(source, 'GET', alice.token)).items.length, 2);
+
+    const staged = await upload(false);
+    const destinationId = opaque(16);
+    const destination = `/v1/documents/${destinationId}`;
+    const move = {
+      ...copy,
+      idempotency: staged.file.idempotency,
+      sourceDocumentRevision: 2,
+      documentId: destinationId,
+      expectedRevision: 0,
+      details: opaque(100),
+      wrappedKey: opaque(72),
+      sourceDetails: opaque(100),
+    };
+    await call(`${staged.route}/transfer`, 'POST', alice.token,
+      {...move, sourceRevision: 2}, 409);
+    await call(destination, 'GET', alice.token, undefined, 404);
+    assert.equal((await call(source, 'GET', alice.token)).items.length, 2);
+    await call(`${staged.route}/transfer`, 'POST', alice.token, move);
+    await call(`${staged.route}/transfer`, 'POST', alice.token, move);
+    await call(`${staged.route}/transfer`, 'POST', alice.token,
+      {...move, details: opaque(100)}, 409);
+    await call(`${original.route}/download`, 'GET', alice.token, undefined, 404);
+    const downloadPath = `${destination}/attachments/${staged.file.id}/download`;
+    const download = await dispatch(downloadPath, 'GET', alice.token);
+    assert.deepEqual(Buffer.from(await download.arrayBuffer()), staged.bytes);
+    await call(downloadPath, 'GET', bob.token, undefined, 404);
+    assert.equal((await call(source, 'GET', alice.token)).items.length, 1);
+    await call(`/v1/documents/${sourceId}`, 'DELETE', alice.token, {expectedRevision: 3});
+    await call(destination, 'DELETE', alice.token, {expectedRevision: 1});
+  });
   await t.test('scoped imports finalize once and organize atomically without rewriting R2', async () => {
     const inbox = '/v1/imports';
     const uploads = `${inbox}/uploads`;

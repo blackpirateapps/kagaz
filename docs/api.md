@@ -44,11 +44,14 @@ The document list and attachment list accept `limit` (1–50) and opaque `after`
 | GET `/documents/{id}/attachments/{file}` | Read attachment/reservation row and operational boolean `uploaded` |
 | PUT `/documents/{id}/attachments/{file}/upload` | Known-length encoded ciphertext with generic binary content type |
 | POST `/documents/{id}/attachments/{file}/commit` | Commit an existing object with matching size |
+| POST `/documents/{id}/attachments/{stagedFile}/transfer` | Publish a staged copy or move and update encrypted document details in one transaction |
 | GET `/documents/{id}/attachments/{file}/download` | Stream the committed ciphertext using generic binary type |
 | PATCH `/documents/{id}/attachments/{file}` | `{metadata, expectedRevision}` |
 | DELETE `/documents/{id}/attachments/{file}` | Hide and queue deletion |
 
 Create and update return their row. Upload returns `{uploaded: true}`; deletes return `{deleted: true}`. The maximum JSON body is 256 KiB, the maximum plaintext file is 25 MiB, and the ciphertext maximum is 26,222,849 bytes. Reservations last one hour. Never reuse an attachment ID for a new file. Retry with the same reserve payload and staged bytes. Check status before upload, and retry commit after an uncertain response. Re-encrypt under a new ID and key only if the old reservation expired or was cancelled. Missing and foreign private resources both return `not_found`. The API validates ownership independently from client-supplied IDs.
+
+For a transfer, reserve and upload the staged attachment under the source document ID. Encrypt its data and metadata using the destination document ID and staged attachment ID. Call the transfer route with `{idempotency, sourceId, sourceRevision, sourceDocumentRevision, documentId, expectedRevision, details}`. Include `wrappedKey` and set `expectedRevision` to zero to create the destination. Include encrypted `sourceDetails` to move across documents. The Worker checks revisions and publishes the staged file, document details, and any source deletion in one transaction. The response contains `document`, `attachment`, and the updated `source` document when available for a move. Replay the identical payload if the result is uncertain. Moving within a document uses the normal document update route. Transfers that stage a file temporarily count both objects against storage quotas.
 
 ## Errors
 

@@ -19,6 +19,7 @@ import 'platform.dart';
 part 'import_repository.dart';
 part 'list_cache.dart';
 part 'thumbnail_cache.dart';
+part 'attachment_transfer.dart';
 
 class VaultRepository {
   VaultRepository(
@@ -53,6 +54,8 @@ class VaultRepository {
   (String, Json)? _organizing;
   bool _organizationActive = false;
   bool _closed = false;
+  bool _attachmentTransferActive = false;
+  (String, String, Json)? _pendingAttachmentTransfer;
 
   void checkOpen() {
     if (_closed)
@@ -72,6 +75,7 @@ class VaultRepository {
     _inboxRows.clear();
     _importKeyRows.clear();
     _organizing = null;
+    _pendingAttachmentTransfer = null;
     for (final control in _aborts.values) {
       control.interrupt();
     }
@@ -267,6 +271,11 @@ class VaultRepository {
       mime: mime,
       size: metadata['size'] as int,
       dimensions: dimensions,
+      uploadedAt: switch (metadata['uploadedAt']) {
+        final int millis when millis >= 0 && millis <= 8640000000000000 =>
+          DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true),
+        _ => null,
+      },
       revision: revision,
     );
   }
@@ -431,6 +440,7 @@ class VaultRepository {
         mime: selected.mime,
         size: selected.size,
         dimensions: selected.dimensions,
+        uploadedAt: DateTime.now().toUtc(),
       );
       final sealed = crypto.sealJson(
         documentKey,
@@ -611,6 +621,7 @@ class VaultRepository {
       mime: attachment.mime,
       size: attachment.size,
       dimensions: attachment.dimensions,
+      uploadedAt: attachment.uploadedAt,
       revision: attachment.revision,
     );
     final Json payload;

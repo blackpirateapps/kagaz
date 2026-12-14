@@ -9,32 +9,19 @@ import '../vault/driver.dart';
 import '../vault/models.dart';
 import '../vault/import_models.dart';
 import '../vault/platform.dart';
+import 'attachment_actions.dart';
 import 'attachment_sections.dart';
-import 'attachment_thumbnail.dart';
 import 'design.dart';
 import 'document_editor.dart';
 
-IconTile fileIcon(FileKind kind, {bool selection = false}) => IconTile(
-  switch (kind) {
-    FileKind.pdf => CupertinoIcons.doc_text,
-    FileKind.other => CupertinoIcons.doc,
-    _ => CupertinoIcons.photo,
-  },
-  switch (kind) {
-    FileKind.pdf => selection ? TileTone.violet : TileTone.red,
-    FileKind.other => TileTone.orange,
-    _ => TileTone.blue,
-  },
-  size: 45,
-);
-
 enum _FileFilter {
-  pdf('PDF'),
-  images('Images'),
-  other('Other');
+  pdf('PDF', CupertinoIcons.doc_text),
+  images('Images', CupertinoIcons.photo),
+  other('Other', CupertinoIcons.doc);
 
-  const _FileFilter(this.label);
+  const _FileFilter(this.label, this.icon);
   final String label;
+  final IconData icon;
 
   static _FileFilter fromKind(FileKind kind) => switch (kind) {
     FileKind.pdf => pdf,
@@ -734,12 +721,11 @@ class _DocumentDetailsState extends State<DocumentDetails>
     );
   }
 
-  Future<void> _jumpToSection(Iterable<String?> sections) async {
-    final target = await choices(
+  Future<void> _jumpToSection(Map<String?, List<Attachment>> groups) async {
+    final target = await pickAttachmentSection(
       context,
       'Jump to Section',
-      sections.map((name) => (name: name)),
-      (section) => section.name ?? 'Unfiled',
+      groups.map((name, files) => MapEntry(name, files.length)),
     );
     if (!mounted || target == null) return;
     final anchor = _sectionAnchors[target.name]?.currentContext;
@@ -747,11 +733,105 @@ class _DocumentDetailsState extends State<DocumentDetails>
       await Scrollable.ensureVisible(
         anchor,
         alignment: .04,
-        duration: const Duration(milliseconds: 280),
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 280),
         curve: Curves.easeInOut,
       );
     }
   }
+
+  Widget _attachmentControls(
+    VaultDocument doc,
+    Set<_FileFilter> fileTypes,
+    _FileFilter? filter,
+    Map<String?, List<Attachment>> groups,
+  ) {
+    final p = Palette(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Group(
+        children: [
+          if (fileTypes.length > 1)
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final type in _FileFilter.values)
+                      if (fileTypes.contains(type))
+                        Semantics(
+                          selected: filter == type,
+                          child: CupertinoButton(
+                            minimumSize: const Size.square(44),
+                            borderRadius: BorderRadius.circular(22),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                            color: filter == type ? p.blueTint : p.input,
+                            foregroundColor: p.label,
+                            onPressed: () => setState(() {
+                              _fileFilter = filter == type ? null : type;
+                            }),
+                            child: _attachmentControlLabel(
+                              type.label,
+                              filter == type
+                                  ? CupertinoIcons.checkmark
+                                  : type.icon,
+                            ),
+                          ),
+                        ),
+                  ],
+                ),
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Wrap(
+                spacing: 4,
+                children: [
+                  if (groups.length > 1)
+                    CupertinoButton(
+                      minimumSize: const Size.square(44),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      onPressed: () => _jumpToSection(groups),
+                      child: _attachmentControlLabel(
+                        'Jump to Section',
+                        CupertinoIcons.list_bullet,
+                      ),
+                    ),
+                  CupertinoButton(
+                    minimumSize: const Size.square(44),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    onPressed: _working ? null : () => _manageSections(doc),
+                    child: _attachmentControlLabel(
+                      'Manage Sections',
+                      CupertinoIcons.folder,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _attachmentControlLabel(String label, IconData icon) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Icon(icon, size: 16),
+      const SizedBox(width: 6),
+      Flexible(child: Text(label, style: const TextStyle(fontSize: 15))),
+    ],
+  );
 
   Future<void> addAttachment(VaultDocument doc) async {
     hideFields();
@@ -1035,62 +1115,7 @@ class _DocumentDetailsState extends State<DocumentDetails>
                               padding: EdgeInsets.only(bottom: 8),
                               child: CupertinoActivityIndicator(),
                             ),
-                          if (fileTypes.length > 1)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 8),
-                              child: Wrap(
-                                spacing: 8,
-                                children: [
-                                  for (final type in _FileFilter.values)
-                                    if (fileTypes.contains(type))
-                                      Semantics(
-                                        selected: filter == type,
-                                        child: CupertinoButton(
-                                          borderRadius: BorderRadius.circular(
-                                            30,
-                                          ),
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 16,
-                                          ),
-                                          color: filter == type
-                                              ? p.blue
-                                              : p.input,
-                                          foregroundColor: filter == type
-                                              ? CupertinoColors.white
-                                              : p.label,
-                                          onPressed: () => setState(() {
-                                            _fileFilter = filter == type
-                                                ? null
-                                                : type;
-                                          }),
-                                          child: Text(type.label),
-                                        ),
-                                      ),
-                                ],
-                              ),
-                            ),
-                          Wrap(
-                            spacing: 12,
-                            children: [
-                              CupertinoButton(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                ),
-                                onPressed: _working
-                                    ? null
-                                    : () => _manageSections(doc),
-                                child: const Text('Manage Sections'),
-                              ),
-                              if (groups.length > 1)
-                                CupertinoButton(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                  ),
-                                  onPressed: () => _jumpToSection(groups.keys),
-                                  child: const Text('Jump to Section'),
-                                ),
-                            ],
-                          ),
+                          _attachmentControls(doc, fileTypes, filter, groups),
                           if (groups.isEmpty)
                             const Group(
                               children: [
@@ -1121,20 +1146,13 @@ class _DocumentDetailsState extends State<DocumentDetails>
                                         : 'No matching attachments',
                                   ),
                                 for (final attachment in entry.value)
-                                  VaultRow(
-                                    title: attachment.label,
-                                    subtitle: attachment.subtitle,
-                                    padding: 6,
-                                    leading: AttachmentThumbnail(
-                                      key: ValueKey(attachment.id),
-                                      driver: driver,
-                                      file: attachment,
-                                      documentId: doc.id,
-                                      fallback: fileIcon(attachment.kind),
-                                    ),
-                                    onTap: _working
-                                        ? null
-                                        : () => openAttachment(doc, attachment),
+                                  AttachmentActionRow(
+                                    key: ValueKey(attachment.id),
+                                    driver: driver,
+                                    document: doc,
+                                    attachment: attachment,
+                                    enabled: !_working,
+                                    onView: () => openAttachment(doc, attachment),
                                   ),
                               ],
                             ),
@@ -2055,7 +2073,7 @@ class _AttachmentPreviewState extends State<AttachmentPreview> {
       switch (action) {
         case 'Rename':
           final label = await Navigator.of(context).push<String>(
-            CupertinoPageRoute(builder: (_) => _RenamePage(_attachment.label)),
+            CupertinoPageRoute(builder: (_) => RenameAttachmentPage(_attachment.label)),
           );
           if (label == null || !mounted) return;
           final driver = widget.driver;
@@ -2214,50 +2232,4 @@ class _AttachmentPreviewState extends State<AttachmentPreview> {
       ),
     );
   }
-}
-
-class _RenamePage extends StatefulWidget {
-  const _RenamePage(this.initial);
-  final String initial;
-  @override
-  State<_RenamePage> createState() => _RenamePageState();
-}
-
-class _RenamePageState extends State<_RenamePage> {
-  late final _name = TextEditingController(text: widget.initial);
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => CupertinoPageScaffold(
-    backgroundColor: Palette(context).canvas,
-    navigationBar: CupertinoNavigationBar(
-      middle: const Text('Rename Attachment'),
-      trailing: CupertinoButton(
-        padding: EdgeInsets.zero,
-        onPressed: _name.text.trim().isEmpty
-            ? null
-            : () => Navigator.pop(context, _name.text.trim()),
-        child: const Text('Save'),
-      ),
-    ),
-    child: SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          CupertinoTextField(
-            controller: _name,
-            placeholder: 'Attachment label',
-            autofocus: true,
-            maxLength: 180,
-            onChanged: (_) => setState(() {}),
-            padding: const EdgeInsets.all(14),
-          ),
-        ],
-      ),
-    ),
-  );
 }

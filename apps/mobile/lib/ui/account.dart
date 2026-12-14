@@ -435,22 +435,36 @@ class _SettingsState extends State<Settings> {
               ),
               const SizedBox(height: 23),
               if (_error case final message?) ErrorText(message),
-              if (_busy) const CupertinoActivityIndicator(),
-              const SectionTitle('Appearance'),
-              const SizedBox(height: 7),
-              Group(
+              if (_busy)
+                Semantics(
+                  label: 'Updating settings',
+                  liveRegion: true,
+                  child: const CupertinoActivityIndicator(),
+                ),
+              _SettingsGroup(
+                title: 'Appearance',
                 children: [
                   for (final mode in Appearance.values)
-                    VaultRow(
-                      title: switch (mode) {
-                        Appearance.system => 'System',
-                        Appearance.light => 'Light',
-                        Appearance.dark => 'Dark',
-                      },
-                      onTap: () => run(() => driver.setAppearance(mode)),
-                      trailing: Semantics(
-                        selected: mode == driver.appearance,
-                        child: mode == driver.appearance
+                    Semantics(
+                      selected: mode == driver.appearance,
+                      child: VaultRow(
+                        leading: IconTile(
+                          switch (mode) {
+                            Appearance.system =>
+                              CupertinoIcons.device_phone_portrait,
+                            Appearance.light => CupertinoIcons.sun_max,
+                            Appearance.dark => CupertinoIcons.moon,
+                          },
+                          TileTone.violet,
+                          size: 32,
+                        ),
+                        title: switch (mode) {
+                          Appearance.system => 'System',
+                          Appearance.light => 'Light',
+                          Appearance.dark => 'Dark',
+                        },
+                        onTap: () => run(() => driver.setAppearance(mode)),
+                        trailing: mode == driver.appearance
                             ? Icon(
                                 CupertinoIcons.check_mark,
                                 color: p.blue,
@@ -461,24 +475,32 @@ class _SettingsState extends State<Settings> {
                     ),
                 ],
               ),
-              const SizedBox(height: 21),
-              const SectionTitle('Vault & Account'),
-              const SizedBox(height: 7),
-              Group(
-                children: [
-                  if (widget.openAutoImport != null)
+              if (widget.openAutoImport != null)
+                _SettingsGroup(
+                  title: 'Imports',
+                  children: [
                     VaultRow(
                       title: 'Auto Import',
                       subtitle: 'Watched folders and automatic uploads',
                       leading: const IconTile(
                         CupertinoIcons.cloud_upload,
                         TileTone.blue,
-                        size: 38,
+                        size: 32,
                       ),
                       onTap: widget.openAutoImport,
                     ),
+                  ],
+                ),
+              _SettingsGroup(
+                title: 'Vault Security',
+                children: [
                   VaultRow(
                     title: 'Change Vault Password',
+                    leading: const IconTile(
+                      CupertinoIcons.lock,
+                      TileTone.orange,
+                      size: 32,
+                    ),
                     onTap: () => Navigator.of(context).push(
                       CupertinoPageRoute<void>(
                         builder: (_) => ChangePassword(driver),
@@ -487,6 +509,11 @@ class _SettingsState extends State<Settings> {
                   ),
                   VaultRow(
                     title: 'Recovery Key',
+                    leading: const IconTile(
+                      CupertinoIcons.lock_shield,
+                      TileTone.orange,
+                      size: 32,
+                    ),
                     subtitle: 'Generate a replacement recovery key',
                     onTap: () => Navigator.of(context).push(
                       CupertinoPageRoute<void>(
@@ -496,6 +523,11 @@ class _SettingsState extends State<Settings> {
                   ),
                   VaultRow(
                     title: 'Recovery Guidance',
+                    leading: const IconTile(
+                      CupertinoIcons.info_circle,
+                      TileTone.orange,
+                      size: 32,
+                    ),
                     onTap: () => showCupertinoDialog<void>(
                       context: context,
                       builder: (context) => CupertinoAlertDialog(
@@ -512,8 +544,83 @@ class _SettingsState extends State<Settings> {
                       ),
                     ),
                   ),
+                ],
+              ),
+              _SettingsGroup(
+                title: 'Device Privacy',
+                children: [
+                  MergeSemantics(
+                    child: VaultRow(
+                      title: 'Biometric Unlock',
+                      leading: const IconTile(
+                        CupertinoIcons.person_crop_circle,
+                        TileTone.green,
+                        size: 32,
+                      ),
+                      subtitle: driver.biometricsAvailable
+                          ? null
+                          : 'Unavailable on this device',
+                      trailing: CupertinoSwitch(
+                        value: driver.biometricEnabled,
+                        onChanged: _busy || !driver.biometricsAvailable
+                            ? null
+                            : (value) => run(() => driver.setBiometric(value)),
+                      ),
+                    ),
+                  ),
+                  MergeSemantics(
+                    child: VaultRow(
+                      title: 'Device Screen Lock',
+                      leading: const IconTile(
+                        CupertinoIcons.device_phone_portrait,
+                        TileTone.green,
+                        size: 32,
+                      ),
+                      subtitle: driver.screenLockAvailable
+                          ? 'Use your device PIN, pattern, password, or passcode'
+                          : 'Set a screen lock on this device to enable',
+                      trailing: CupertinoSwitch(
+                        value: driver.screenLockEnabled,
+                        onChanged: _busy ||
+                                (!driver.screenLockAvailable &&
+                                    !driver.screenLockEnabled)
+                            ? null
+                            : (value) => run(() => driver.setScreenLock(value)),
+                      ),
+                    ),
+                  ),
+                  if (driver.supportsScreenshotSetting)
+                    MergeSemantics(
+                      child: VaultRow(
+                        title: 'Allow Screenshots',
+                        leading: const IconTile(
+                          CupertinoIcons.camera,
+                          TileTone.green,
+                          size: 32,
+                        ),
+                        subtitle:
+                            'Allow screen capture while Kagaz is open on this device',
+                        trailing: CupertinoSwitch(
+                          value: driver.screenshotsAllowed,
+                          onChanged: _busy
+                              ? null
+                              : (value) =>
+                                  run(() => driver.setScreenshotsAllowed(value)),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              _SettingsGroup(
+                title: 'Account',
+                children: [
                   VaultRow(
                     title: 'Share Invite Link',
+                    leading: const IconTile(
+                      CupertinoIcons.share,
+                      TileTone.blue,
+                      size: 32,
+                    ),
                     subtitle: 'Invite someone to create a Kagaz account',
                     onTap: () => Navigator.of(context).push(
                       CupertinoPageRoute<void>(
@@ -523,58 +630,35 @@ class _SettingsState extends State<Settings> {
                   ),
                   VaultRow(
                     title: 'Manage Passkeys',
+                    leading: const IconTile(
+                      CupertinoIcons.person_crop_circle,
+                      TileTone.blue,
+                      size: 32,
+                    ),
                     onTap: () => Navigator.of(context).push(
                       CupertinoPageRoute<void>(
                         builder: (_) => PasskeysPage(driver),
                       ),
                     ),
                   ),
-                  VaultRow(
-                    title: 'Biometric Unlock',
-                    subtitle: driver.biometricsAvailable
-                        ? null
-                        : 'Unavailable on this device',
-                    trailing: CupertinoSwitch(
-                      value: driver.biometricEnabled,
-                      onChanged: _busy || !driver.biometricsAvailable
-                          ? null
-                          : (value) => run(() => driver.setBiometric(value)),
-                    ),
-                  ),
-                  VaultRow(
-                    title: 'Device Screen Lock',
-                    subtitle: driver.screenLockAvailable
-                        ? 'Use your device PIN, pattern, password, or passcode'
-                        : 'Set a screen lock on this device to enable',
-                    trailing: CupertinoSwitch(
-                      value: driver.screenLockEnabled,
-                      onChanged: _busy || (!driver.screenLockAvailable && !driver.screenLockEnabled)
-                          ? null
-                          : (value) => run(() => driver.setScreenLock(value)),
-                    ),
-                  ),
-                  if (driver.supportsScreenshotSetting)
-                    VaultRow(
-                      title: 'Allow Screenshots',
-                      subtitle: 'Allow screen capture while Kagaz is open on this device',
-                      trailing: Semantics(
-                        label: 'Allow screenshots',
-                        child: CupertinoSwitch(
-                          value: driver.screenshotsAllowed,
-                          onChanged: _busy
-                              ? null
-                              : (value) => run(() => driver.setScreenshotsAllowed(value)),
-                        ),
-                      ),
-                    ),
                 ],
               ),
-              const SizedBox(height: 17),
               Group(
                 children: [
-                  CupertinoButton(
-                    onPressed: _busy ? null : () => run(driver.signOut),
-                    child: Text('Sign Out', style: TextStyle(color: p.danger)),
+                  SizedBox(
+                    width: double.infinity,
+                    child: CupertinoButton(
+                      minimumSize: const Size.square(44),
+                      onPressed: _busy ? null : () => run(driver.signOut),
+                      child: Text(
+                        'Sign Out',
+                        style: TextStyle(
+                          color: _busy ? p.secondary : p.danger,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -583,6 +667,28 @@ class _SettingsState extends State<Settings> {
         ),
       );
     },
+  );
+}
+
+class _SettingsGroup extends StatelessWidget {
+  const _SettingsGroup({required this.title, required this.children});
+
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 20),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsetsDirectional.only(start: 14, bottom: 8),
+          child: SectionTitle(title),
+        ),
+        Group(children: children, indent: 59),
+      ],
+    ),
   );
 }
 

@@ -197,6 +197,7 @@ class Attachment {
     required this.kind,
     required this.size,
     this.dimensions,
+    this.uploadedAt,
     String? mime,
     this.revision = 1,
   }) : _mime = mime;
@@ -206,6 +207,7 @@ class Attachment {
   final FileKind kind;
   final int size;
   final ImageDimensions? dimensions;
+  final DateTime? uploadedAt;
   final int revision;
   final String? _mime;
   String get mime => _mime ?? kind.mime;
@@ -216,6 +218,7 @@ class Attachment {
     'filename': filename,
     'mime': mime,
     'size': size,
+    if (uploadedAt case final time?) 'uploadedAt': time.millisecondsSinceEpoch,
     if (dimensions case final image?) ...{
       'width': image.width,
       'height': image.height,

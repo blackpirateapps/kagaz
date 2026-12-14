@@ -2,7 +2,67 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../vault/driver.dart';
 import '../vault/models.dart';
+import 'anchored_menu.dart';
 import 'design.dart';
+
+Future<({String? name})?> pickAttachmentSection(
+  BuildContext context,
+  String title,
+  Map<String?, int> counts, {
+  ({String? name})? current,
+}) => showCupertinoModalPopup<({String? name})>(
+  context: context,
+  semanticsDismissible: true,
+  builder: (context) {
+    final p = Palette(context);
+    return CupertinoActionSheet(
+      title: Text(title),
+      actions: [
+        for (final entry in counts.entries)
+          CupertinoActionSheetAction(
+            onPressed: () => Navigator.pop(context, (name: entry.key)),
+            child: Semantics(
+              selected: current == null ? null : current.name == entry.key,
+              child: Row(
+                children: [
+                  Icon(
+                    entry.key == null
+                        ? CupertinoIcons.tray
+                        : CupertinoIcons.folder,
+                    color: p.blue,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(entry.key ?? 'Unfiled'),
+                        Text(
+                          fileCount(entry.value),
+                          style: TextStyle(fontSize: 14, color: p.secondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (current != null && current.name == entry.key) ...[
+                    const SizedBox(width: 8),
+                    Icon(CupertinoIcons.checkmark, color: p.blue, size: 18),
+                  ],
+                ],
+              ),
+            ),
+          ),
+      ],
+      cancelButton: CupertinoActionSheetAction(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+    );
+  },
+);
+
+enum _SectionAction { rename, remove }
 
 class AttachmentSectionsPage extends StatefulWidget {
   const AttachmentSectionsPage({
@@ -24,6 +84,18 @@ class _AttachmentSectionsPageState extends State<AttachmentSectionsPage> {
   bool _saving = false;
   bool _conflict = false;
   String? _error;
+
+  Map<String?, int> get _fileCounts {
+    final counts = <String?, int>{
+      null: 0,
+      for (final name in _sections) name: 0,
+    };
+    for (final file in widget.document.attachments) {
+      final section = _assignments[file.id];
+      counts.update(counts.containsKey(section) ? section : null, (n) => n + 1);
+    }
+    return counts;
+  }
 
   Future<void> _nameSection([String? previous]) async {
     final name = await showCupertinoDialog<String>(
@@ -51,13 +123,30 @@ class _AttachmentSectionsPageState extends State<AttachmentSectionsPage> {
     });
   }
 
-  Future<void> _editSection(String section) async {
-    final action = await choices(context, section, [
-      'Rename',
-      'Remove Section',
-    ], (item) => item);
+  Future<void> _editSection(BuildContext anchor, String section) async {
+    final action = await showAnchoredMenu<_SectionAction>(
+      anchor,
+      label: 'Actions for $section',
+      groups: const [
+        [
+          AnchoredMenuAction(
+            value: _SectionAction.rename,
+            label: 'Rename',
+            icon: CupertinoIcons.pencil,
+          ),
+        ],
+        [
+          AnchoredMenuAction(
+            value: _SectionAction.remove,
+            label: 'Remove Section',
+            icon: CupertinoIcons.trash,
+            destructive: true,
+          ),
+        ],
+      ],
+    );
     if (!mounted || action == null) return;
-    if (action == 'Rename') {
+    if (action == _SectionAction.rename) {
       await _nameSection(section);
       return;
     }
@@ -75,14 +164,11 @@ class _AttachmentSectionsPageState extends State<AttachmentSectionsPage> {
   }
 
   Future<void> _move(Attachment file) async {
-    final target = await choices(
+    final target = await pickAttachmentSection(
       context,
       'Move ${file.label}',
-      <({String? name})>[
-        const (name: null),
-        for (final name in _sections) (name: name),
-      ],
-      (section) => section.name ?? 'Unfiled',
+      _fileCounts,
+      current: (name: _assignments[file.id]),
     );
     if (!mounted || target == null) return;
     setState(() {
@@ -137,38 +223,69 @@ class _AttachmentSectionsPageState extends State<AttachmentSectionsPage> {
   @override
   Widget build(BuildContext context) {
     final p = Palette(context);
+    final counts = _fileCounts;
+    final editable = !_saving && !_conflict;
     return CupertinoPageScaffold(
       backgroundColor: p.canvas,
       navigationBar: CupertinoNavigationBar(
         backgroundColor: p.canvas,
-        middle: const Text('Attachment Sections'),
+        border: null,
+        previousPageTitle: 'Details',
         trailing: CupertinoButton(
-          padding: EdgeInsets.zero,
-          onPressed: _saving || _conflict ? null : _save,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          minimumSize: const Size.square(44),
+          onPressed: editable ? _save : null,
           child: const Text('Save'),
         ),
       ),
       child: SafeArea(
         child: ListView(
-          padding: pagePadding,
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
           children: [
+            Semantics(
+              header: true,
+              child: Text(
+                'Attachment Sections',
+                style: TextStyle(
+                  color: p.label,
+                  fontSize: 30,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
             if (_error case final message?) ErrorText(message),
-            if (_saving) const CupertinoActivityIndicator(),
+            if (_saving)
+              Semantics(
+                label: 'Saving attachment sections',
+                liveRegion: true,
+                child: const CupertinoActivityIndicator(),
+              ),
+            const SizedBox(height: 20),
             const SectionTitle('Sections'),
             const SizedBox(height: 8),
             Group(
+              indent: 48,
               children: [
                 for (final section in _sections)
-                  VaultRow(
-                    title: section,
-                    leading: Icon(CupertinoIcons.folder, color: p.blue),
-                    trailing: const Icon(CupertinoIcons.ellipsis, size: 18),
-                    onTap: _saving ? null : () => _editSection(section),
+                  Builder(
+                    builder: (anchor) => VaultRow(
+                      title: section,
+                      subtitle: fileCount(counts[section]!),
+                      leading: Icon(CupertinoIcons.folder, color: p.blue),
+                      trailing: Icon(
+                        CupertinoIcons.ellipsis,
+                        color: p.secondary,
+                        size: 20,
+                      ),
+                      onTap: editable
+                          ? () => _editSection(anchor, section)
+                          : null,
+                    ),
                   ),
                 VaultRow(
                   title: 'Add Section',
                   leading: Icon(CupertinoIcons.plus_circle, color: p.blue),
-                  onTap: _saving ? null : _nameSection,
+                  onTap: editable ? _nameSection : null,
                 ),
               ],
             ),
@@ -178,12 +295,21 @@ class _AttachmentSectionsPageState extends State<AttachmentSectionsPage> {
               const SectionTitle('Assign Attachments'),
               const SizedBox(height: 8),
               Group(
+                indent: 48,
                 children: [
                   for (final file in widget.document.attachments)
                     VaultRow(
                       title: file.label,
                       subtitle: _assignments[file.id] ?? 'Unfiled',
-                      onTap: _saving ? null : () => _move(file),
+                      leading: Icon(
+                        switch (file.kind) {
+                          FileKind.pdf => CupertinoIcons.doc_text,
+                          FileKind.other => CupertinoIcons.doc,
+                          _ => CupertinoIcons.photo,
+                        },
+                        color: p.secondary,
+                      ),
+                      onTap: editable ? () => _move(file) : null,
                     ),
                 ],
               ),

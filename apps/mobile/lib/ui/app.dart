@@ -165,11 +165,11 @@ class _VaultHomeState extends State<_VaultHome> {
     _tab = 2;
   });
 
-  void _switchTab(int tab) {
+  void _switchTab(int tab, {bool fromVault = false}) {
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _tab = tab;
-      _inboxFromVault = false;
+      _inboxFromVault = tab == 1 && fromVault;
     });
   }
 
@@ -196,13 +196,7 @@ class _VaultHomeState extends State<_VaultHome> {
                 children: [
                   VaultList(
                     driver: widget.driver,
-                    openInbox: () {
-                      FocusManager.instance.primaryFocus?.unfocus();
-                      setState(() {
-                        _tab = 1;
-                        _inboxFromVault = true;
-                      });
-                    },
+                    openInbox: () => _switchTab(1, fromVault: true),
                   ),
                   InboxScreen(
                     driver: widget.driver,
@@ -269,6 +263,7 @@ class _VaultHomeState extends State<_VaultHome> {
                         child: Semantics(
                           selected: _tab == index,
                           child: CupertinoButton(
+                            key: ValueKey('vault-tab-$index'),
                             padding: EdgeInsets.zero,
                             minimumSize: const Size.fromHeight(48),
                             onPressed: () => _switchTab(index),

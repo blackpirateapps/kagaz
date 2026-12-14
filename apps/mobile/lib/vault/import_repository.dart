@@ -202,7 +202,10 @@ extension ImportRepository on VaultRepository {
         context.aad('import-metadata'),
       );
       return InboxFile(
-        _attachmentFromMetadata(context.id, row['revision'] as int, meta),
+        _attachmentFromMetadata(context.id, row['revision'] as int, {
+          ...meta,
+          'uploadedAt': (row['finalizedAt'] as int) * 1000,
+        }),
         DateTime.fromMillisecondsSinceEpoch((row['finalizedAt'] as int) * 1000),
       );
     } finally {
@@ -357,7 +360,10 @@ extension ImportRepository on VaultRepository {
             'revision': file.attachment.revision,
             'metadata': crypto.sealJson(
               key,
-              file.attachment.content(),
+              {
+                ...file.attachment.content(),
+                'uploadedAt': file.importedAt.millisecondsSinceEpoch,
+              },
               destination.aad('attachment-metadata'),
             ),
             'wrappedKey': crypto.wrap(

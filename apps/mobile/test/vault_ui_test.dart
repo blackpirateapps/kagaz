@@ -1198,11 +1198,14 @@ void main() {
       await _tapText(tester, 'Scan_001.jpg');
       expect(find.text('2 selected'), findsOneWidget);
       expect(find.bySemanticsLabel('2 selected'), findsOneWidget);
-      await tester.tap(find.bySemanticsLabel('Inbox actions'));
+      final actions = find.byKey(const Key('inbox-actions'));
+      await tester.tap(actions);
       await tester.pumpAndSettle();
-      await _tapText(tester, 'Select All');
+      expect(find.text('Select All'), findsOneWidget);
+      await tester.tap(find.text('Select All'));
+      await tester.pumpAndSettle();
       expect(find.text('3 selected'), findsOneWidget);
-      await tester.tap(find.bySemanticsLabel('Inbox actions'));
+      await tester.tap(actions);
       await tester.pumpAndSettle();
       await _tapText(tester, 'Clear Selection');
       expect(find.text('0 selected'), findsOneWidget);
@@ -1212,6 +1215,46 @@ void main() {
       semantics.dispose();
     },
   );
+
+  testWidgets('Inbox entrance and file reveal respect reduced motion', (
+    tester,
+  ) async {
+    final dispatcher = tester.binding.platformDispatcher;
+    addTearDown(dispatcher.clearAccessibilityFeaturesTestValue);
+    await _show(tester, _ImportVault());
+    final tab = find.byKey(const Key('vault-tab-1'));
+    final scroll = find.byKey(const Key('inbox-scroll'));
+
+    SlideTransition entrance() => tester.widget(
+      find.ancestor(of: scroll, matching: find.byType(SlideTransition)).first,
+    );
+    SliverFadeTransition files() => tester.widget(
+      find.descendant(of: scroll, matching: find.byType(SliverFadeTransition)),
+    );
+
+    await tester.tap(tab);
+    await tester.pump();
+    expect(entrance().position.value.dy, greaterThan(0));
+    expect(files().opacity.value, lessThan(1));
+
+    dispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+      reduceMotion: true,
+    );
+    await tester.pump();
+    expect(entrance().position.value, Offset.zero);
+    expect(files().opacity.value, 1);
+
+    await tester.tap(find.byKey(const Key('vault-tab-0')));
+    await tester.pump();
+    dispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+      disableAnimations: true,
+    );
+    await tester.pump();
+    await tester.tap(tab);
+    await tester.pump();
+    expect(entrance().position.value, Offset.zero);
+    expect(files().opacity.value, 1);
+  });
 
   testWidgets('Inbox loads the next page while scrolling', (tester) async {
     final vault = _PagedImportVault();

@@ -144,6 +144,13 @@ abstract class VaultDriver extends ChangeNotifier {
   );
   Future<void> rename(String documentId, Attachment attachment, String label);
   Future<void> remove(String documentId, String attachmentId);
+  Future<void> transferAttachment(
+    VaultDocument source,
+    Attachment attachment,
+    VaultDocument destination, {
+    required bool copy,
+    String? section,
+  }) async => throw const VaultException('Attachment transfer is unavailable.');
   Future<File> preview(String documentId, Attachment attachment);
   Future<Uint8List?> thumbnail(
     Attachment attachment, {

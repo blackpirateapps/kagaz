@@ -790,3 +790,17 @@ class FeatureTitle extends StatelessWidget {
     ),
   );
 }
+
+IconTile fileIcon(FileKind kind, {bool selection = false}) => IconTile(
+  switch (kind) {
+    FileKind.pdf => CupertinoIcons.doc_text,
+    FileKind.other => CupertinoIcons.doc,
+    _ => CupertinoIcons.photo,
+  },
+  switch (kind) {
+    FileKind.pdf => selection ? TileTone.violet : TileTone.red,
+    FileKind.other => TileTone.orange,
+    _ => TileTone.blue,
+  },
+  size: 45,
+);

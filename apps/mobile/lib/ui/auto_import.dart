@@ -5,6 +5,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import '../vault/driver.dart';
 import '../vault/import_models.dart';
 import '../vault/models.dart';
+import 'anchored_menu.dart';
 import 'design.dart';
 
 class AutoImportScreen extends StatefulWidget {
@@ -115,17 +116,8 @@ class _AutoImportScreenState extends State<AutoImportScreen> {
     }
   }
 
-  Future<void> _folderMenu(WatchedFolder folder) async {
-    final action = await choices(context, folder.name, [
-      'View folder settings',
-      folder.paused ? 'Resume monitoring' : 'Pause monitoring',
-      'Reconnect folder',
-      if (!folder.paused && !folder.permissionLost)
-        'Import previously excluded files',
-      'Reimport previously uploaded files',
-      'Remove folder',
-    ], (action) => action);
-    if (!mounted || action == null) return;
+  Future<void> _runFolderAction(WatchedFolder folder, String action) async {
+    if (_busy) return;
     switch (action) {
       case 'View folder settings':
         await showCupertinoDialog<void>(
@@ -344,23 +336,68 @@ class _AutoImportScreenState extends State<AutoImportScreen> {
                           TileTone.blue,
                           size: 39,
                         ),
-                        trailing: CupertinoButton(
-                          padding: EdgeInsets.zero,
-                          minimumSize: const Size.square(48),
-                          onPressed: _busy
-                              ? null
-                              : () => folder.permissionLost
-                                    ? _pick(folder)
-                                    : _folderMenu(folder),
-                          child: Icon(
-                            folder.permissionLost
-                                ? CupertinoIcons.arrow_clockwise
-                                : CupertinoIcons.ellipsis,
-                            semanticLabel: folder.permissionLost
-                                ? 'Reconnect folder'
-                                : 'Folder actions',
-                          ),
-                        ),
+                        trailing: folder.permissionLost
+                            ? CupertinoButton(
+                                padding: EdgeInsets.zero,
+                                minimumSize: const Size.square(48),
+                                onPressed: _busy ? null : () => _pick(folder),
+                                child: const Icon(
+                                  CupertinoIcons.arrow_clockwise,
+                                  semanticLabel: 'Reconnect folder',
+                                ),
+                              )
+                            : OverflowMenuButton<String>(
+                                label: 'Folder actions',
+                                enabled: !_busy,
+                                groups: [
+                                  [
+                                    const AnchoredMenuAction(
+                                      value: 'View folder settings',
+                                      label: 'View folder settings',
+                                      icon: CupertinoIcons.gear,
+                                    ),
+                                    AnchoredMenuAction(
+                                      value: folder.paused
+                                          ? 'Resume monitoring'
+                                          : 'Pause monitoring',
+                                      label: folder.paused
+                                          ? 'Resume monitoring'
+                                          : 'Pause monitoring',
+                                      icon: folder.paused
+                                          ? CupertinoIcons.play
+                                          : CupertinoIcons.pause,
+                                    ),
+                                    const AnchoredMenuAction(
+                                      value: 'Reconnect folder',
+                                      label: 'Reconnect folder',
+                                      icon: CupertinoIcons.link,
+                                    ),
+                                  ],
+                                  [
+                                    if (!folder.paused)
+                                      const AnchoredMenuAction(
+                                        value: 'Import previously excluded files',
+                                        label: 'Import previously excluded files',
+                                        icon: CupertinoIcons.cloud_upload,
+                                      ),
+                                    const AnchoredMenuAction(
+                                      value: 'Reimport previously uploaded files',
+                                      label: 'Reimport previously uploaded files',
+                                      icon: CupertinoIcons.arrow_clockwise,
+                                    ),
+                                  ],
+                                  const [
+                                    AnchoredMenuAction(
+                                      value: 'Remove folder',
+                                      label: 'Remove folder',
+                                      icon: CupertinoIcons.trash,
+                                      destructive: true,
+                                    ),
+                                  ],
+                                ],
+                                onSelected: (action) =>
+                                    _runFolderAction(folder, action),
+                              ),
                       ),
                     if (status.folders.isEmpty)
                       const VaultRow(

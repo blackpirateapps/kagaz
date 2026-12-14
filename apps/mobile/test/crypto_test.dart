@@ -203,6 +203,7 @@ void main() {
       final jpeg = base64Decode(
         '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/wAALCAADAAsBAREA/8QAFQABAQAAAAAAAAAAAAAAAAAAAAj/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAA/AI6H/9k=',
       );
+      final uploadDates = <String, DateTime>{};
       for (final (bytes, kind, dimensions) in [
         (png, FileKind.png, (width: 7, height: 5)),
         (jpeg, FileKind.jpeg, (width: 11, height: 3)),
@@ -222,10 +223,14 @@ void main() {
           (_) {},
         );
         expect(uploaded.dimensions, dimensions);
+        expect(uploaded.uploadedAt, isNotNull);
+        uploadDates[kind.label] = uploaded.uploadedAt!;
         expect(api.attachments[uploaded.id]!.keys, isNot(contains('width')));
         expect(api.attachments[uploaded.id]!.keys, isNot(contains('height')));
+        expect(api.attachments[uploaded.id]!.keys, isNot(contains('uploadedAt')));
         final renamed = await repo.rename(doc.id, uploaded, kind.label);
         expect(renamed.dimensions, dimensions);
+        expect(renamed.uploadedAt, uploaded.uploadedAt);
       }
       await repo.attach(
         doc.id,
@@ -240,6 +245,11 @@ void main() {
         (_) {},
       );
       final reopened = (await repo.load()).single;
+      for (final attachment in reopened.attachments) {
+        if (uploadDates[attachment.label] case final expected?) {
+          expect(attachment.uploadedAt, expected);
+        }
+      }
       expect(
         {
           for (final attachment in reopened.attachments)
@@ -253,6 +263,51 @@ void main() {
       );
     },
   );
+
+  test('moving within a document saves the new section and assignment', () async {
+    final api = _DocumentApi();
+    addTearDown(api.dispose);
+    final directory = await Directory.systemTemp.createTemp('kagaz-section-');
+    addTearDown(() => directory.delete(recursive: true));
+    final repo = VaultRepository(
+      api, crypto, _AttachmentDevice(directory), 'test-vault', crypto.key(),
+    );
+    addTearDown(repo.close);
+    final created = await repo.save(const VaultDocument(
+      id: '',
+      title: 'Receipt',
+      category: Category.other,
+      style: RecordStyle.blank,
+    ));
+    await repo.attach(
+      created.id,
+      SelectedAttachment('receipt.pdf', FileKind.pdf, 5,
+          () => Stream.value(utf8.encode('%PDF-'))),
+      'Receipt',
+      TransferControl(),
+      (_) {},
+    );
+    final source = (await repo.load()).single;
+    final attachment = source.attachments.single;
+    final destination = VaultDocument(
+      id: source.id,
+      title: source.title,
+      category: source.category,
+      style: source.style,
+      attachments: source.attachments,
+      revision: source.revision,
+      attachmentSections: const ['Archive'],
+    );
+    final updated = (await repo.transferAttachment(
+      source, attachment, destination, copy: false, section: 'Archive',
+    )).single;
+    expect(updated.attachmentSections, ['Archive']);
+    expect(updated.attachmentSectionById, {attachment.id: 'Archive'});
+    expect(updated.attachments.single.uploadedAt, attachment.uploadedAt);
+    final reopened = (await repo.load()).single;
+    expect(reopened.attachmentSectionById, {attachment.id: 'Archive'});
+    expect(api.attachments, hasLength(1));
+  });
 
   test('password change and recovery rewrap the same vault key', () async {
     final vault = crypto.key(), recovery = crypto.key();
