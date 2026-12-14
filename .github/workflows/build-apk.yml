@@ -56,18 +56,13 @@ jobs:
           KAGAZ_KEYSTORE_PASSWORD: ${{ secrets.KAGAZ_KEYSTORE_PASSWORD }}
           KAGAZ_KEY_ALIAS: ${{ secrets.KAGAZ_KEY_ALIAS }}
           KAGAZ_KEY_PASSWORD: ${{ secrets.KAGAZ_KEY_PASSWORD }}
-          KAGAZ_API_ORIGIN: ${{ secrets.KAGAZ_API_ORIGIN || vars.KAGAZ_API_ORIGIN }}
         run: |
           : "${KAGAZ_KEYSTORE_PASSWORD:?Add the KAGAZ_KEYSTORE_PASSWORD repository secret}"
           : "${KAGAZ_KEY_ALIAS:?Add the KAGAZ_KEY_ALIAS repository secret}"
           : "${KAGAZ_KEY_PASSWORD:?Add the KAGAZ_KEY_PASSWORD repository secret}"
-          if [[ ! "$KAGAZ_API_ORIGIN" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$ ]]; then
-            echo "::error::Set KAGAZ_API_ORIGIN as a repository secret or variable with the HTTPS vault origin."
-            exit 1
-          fi
           flutter build apk --release --no-pub --split-per-abi \
             --target-platform=android-arm,android-arm64,android-x64 \
-            --dart-define="KAGAZ_API_ORIGIN=$KAGAZ_API_ORIGIN"
+            --dart-define=KAGAZ_API_ORIGIN=https://kagaz.blackpiratex.com
       - name: Verify APK signatures
         run: |
           for abi in armeabi-v7a arm64-v8a x86_64; do

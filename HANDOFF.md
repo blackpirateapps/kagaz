@@ -32,7 +32,12 @@ The later account requirement adds username/password signup and sign-in alongsid
 
 - [Test Kagaz](.github/workflows/test.yml) runs Flutter analysis/tests and Worker integration tests. The [run for `3ddc95e`](https://github.com/blackpirateapps/kagaz/actions/runs/48829179296) passed. The editor change passed 15 local Flutter tests. Analysis completed with informational lints.
 - [Build signed Android APKs](.github/workflows/build-apk.yml) runs on pushes to `main` and manual dispatch. GitHub installs the Android SDK and runs Flutter 3.50.3 on JDK 21. JDK 21 addresses a release lint crash triggered by `List.removeLast()` on JDK 17. The [run for `3ddc95e`](https://github.com/blackpirateapps/kagaz/actions/runs/48829179500) succeeded and uploaded signed APKs for `arm64-v8a`, `armeabi-v7a`, and `x86_64`.
-- GitHub signing uses the repository secrets `KAGAZ_KEYSTORE_BASE64`, `KAGAZ_KEYSTORE_PASSWORD`, `KAGAZ_KEY_ALIAS`, and `KAGAZ_KEY_PASSWORD`. The build reads `KAGAZ_API_ORIGIN` from a repository secret, with a variable as a fallback. The current setting targets staging.
+- GitHub signing uses the repository secrets `KAGAZ_KEYSTORE_BASE64`, `KAGAZ_KEYSTORE_PASSWORD`, `KAGAZ_KEY_ALIAS`, and `KAGAZ_KEY_PASSWORD`. The signed APK workflow embeds the public production origin `https://kagaz.blackpiratex.com`.
+
+## Production
+
+- Deployed Worker version `14ca920d-f04f-4355-94e2-538670ee79d5` to [kagaz.blackpiratex.com](https://kagaz.blackpiratex.com/v1/health) with the current attachment transfer routes, the private R2 Standard bucket `kagaz-private-production`, the Turso database `kagaz-production`, and the five-minute reconciler. All three production migrations applied. Cloudflare holds the database credentials as Worker secrets.
+- Verified public DNS, HTTPS health, [Android Digital Asset Links](https://kagaz.blackpiratex.com/.well-known/assetlinks.json), and the expected HTTP 401 for an unregistered username. The new production database is separate from staging. Production signup requires a production invite. Signed APK build, device signup, passkey sign-in, and attachment transfer verification are pending.
 
 ## Staging
 

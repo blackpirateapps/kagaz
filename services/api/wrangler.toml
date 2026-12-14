@@ -40,6 +40,9 @@ workers_dev = false
 preview_urls = false
 
 [env.production.vars]
+RP_ID = "kagaz.blackpiratex.com"
+ALLOWED_ORIGINS = '["android:apk-key-hash:SRuiZvXLsT634dIDA9ymWGpiyurEYrSUtPApFZF8-To","https://kagaz.blackpiratex.com"]'
+ANDROID_ASSET_LINKS = '[{"relation":["delegate_permission/common.handle_all_urls","delegate_permission/common.get_login_creds"],"target":{"namespace":"android_app","package_name":"app.blackpirate.kagaz","sha256_cert_fingerprints":["49:1B:A2:66:F5:CB:B1:3E:B7:E1:D2:03:03:DC:A6:58:6A:62:CA:EA:C4:62:B4:94:B4:F0:29:15:91:7C:F9:3A"]}}]'
 ACCOUNT_QUOTA_BYTES = "1073741824"
 DEPLOYMENT_QUOTA_BYTES = "10737418240"
 
@@ -49,3 +52,7 @@ bucket_name = "kagaz-private-production"
 
 [env.production.triggers]
 crons = ["*/5 * * * *"]
+
+[[env.production.routes]]
+pattern = "kagaz.blackpiratex.com"
+custom_domain = true
