@@ -13,6 +13,7 @@ import 'attachment_actions.dart';
 import 'attachment_sections.dart';
 import 'design.dart';
 import 'document_editor.dart';
+import 'screen_history.dart';
 
 enum _FileFilter {
   pdf('PDF', CupertinoIcons.doc_text),
@@ -104,8 +105,10 @@ class VaultList extends StatefulWidget {
     super.key,
     required this.driver,
     this.openInbox,
+    this.location,
     this.active = true,
   });
+  final VaultHomeLocation? location;
   final VoidCallback? openInbox;
   final bool active;
   final VaultDriver driver;
@@ -117,7 +120,7 @@ class _VaultListState extends State<VaultList> {
   final _search = TextEditingController();
   _DocumentFilters _filters = _allDocuments;
   _DocumentSort _sort = _DocumentSort.titleAscending;
-  String? _selectedDocument;
+  late final _location = widget.location ?? VaultHomeLocation();
 
   bool _usesDetailPane(double width) =>
       width >= (MediaQuery.textScalerOf(context).scale(16) > 22 ? 980 : 810);
@@ -131,14 +134,12 @@ class _VaultListState extends State<VaultList> {
   void details(String id) {
     FocusManager.instance.primaryFocus?.unfocus();
     if (_usesDetailPane(context.size!.width)) {
-      setState(() => _selectedDocument = id);
+      setState(() {
+        if (_location.documentId != id) _location.pane = DocumentLocation();
+        _location.documentId = id;
+      });
     } else {
-      Navigator.of(context).push(
-        CupertinoPageRoute<void>(
-          builder: (_) =>
-              DocumentDetails(driver: widget.driver, documentId: id),
-        ),
-      );
+      Navigator.of(context).push(documentRoute(widget.driver, id));
     }
   }
 
@@ -152,7 +153,10 @@ class _VaultListState extends State<VaultList> {
 
   Future<void> add() async {
     final id = await Navigator.of(context).push<String>(
-      CupertinoPageRoute(builder: (_) => DocumentForm(driver: widget.driver)),
+      CupertinoPageRoute(
+        settings: resumeFrom(this, (s) => s.add()),
+        builder: (_) => DocumentForm(driver: widget.driver),
+      ),
     );
     if (mounted && id != null) details(id);
   }
@@ -176,6 +180,10 @@ class _VaultListState extends State<VaultList> {
     }.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     final selected = await Navigator.of(context).push<_DocumentFilters>(
       CupertinoPageRoute(
+        settings: resumeFrom(
+          this,
+          (s) => s._filterDocuments(s.widget.driver.documents),
+        ),
         builder: (_) => _DocumentFilterPage(
           _filters,
           tags,
@@ -212,8 +220,8 @@ class _VaultListState extends State<VaultList> {
           final selected =
               split &&
                   widget.active &&
-                  documents.any((doc) => doc.id == _selectedDocument)
-              ? _selectedDocument
+                  documents.any((doc) => doc.id == _location.documentId)
+              ? _location.documentId
               : null;
           return Row(
             children: [
@@ -398,11 +406,12 @@ class _VaultListState extends State<VaultList> {
                           ),
                         )
                       : DocumentDetails(
-                          key: ValueKey(selected),
+                          key: _location.pane.key,
+                          location: _location.pane,
                           driver: driver,
                           documentId: selected,
                           onClose: () =>
-                              setState(() => _selectedDocument = null),
+                              setState(() => _location.documentId = null),
                         ),
                 ),
               ],
@@ -720,16 +729,45 @@ class _RoundAction extends StatelessWidget {
   }
 }
 
+Route<void> documentRoute(VaultDriver driver, String id) {
+  final location = DocumentLocation();
+  Widget page(VaultDriver driver) => DocumentDetails(
+    key: location.key,
+    location: location,
+    driver: driver,
+    documentId: id,
+  );
+  return CupertinoPageRoute(
+    settings: VaultScreen(page),
+    builder: (_) => page(driver),
+  );
+}
+
+VaultScreen _addScreen(String id) => VaultScreen(
+  (driver) => AddAttachment(driver: driver, documentId: id),
+  sheet: true,
+);
+
+VaultScreen _recordScreen(
+  String id,
+  Widget Function(VaultDriver, VaultDocument) build,
+) => VaultScreen((driver) {
+  final doc = driver.documents.where((doc) => doc.id == id).firstOrNull;
+  return doc == null ? null : build(driver, doc);
+});
+
 class DocumentDetails extends StatefulWidget {
   const DocumentDetails({
     super.key,
     required this.driver,
     required this.documentId,
     this.onClose,
+    this.location,
   });
   final VaultDriver driver;
   final String documentId;
   final VoidCallback? onClose;
+  final DocumentLocation? location;
   @override
   State<DocumentDetails> createState() => _DocumentDetailsState();
 }
@@ -811,6 +849,10 @@ class _DocumentDetailsState extends State<DocumentDetails>
     hideFields();
     await Navigator.of(context).push<void>(
       CupertinoPageRoute(
+        settings: _recordScreen(
+          doc.id,
+          (d, item) => AttachmentSectionsPage(driver: d, document: item),
+        ),
         builder: (_) => AttachmentSectionsPage(driver: driver, document: doc),
       ),
     );
@@ -933,6 +975,7 @@ class _DocumentDetailsState extends State<DocumentDetails>
     await showVaultPopup<void>(
       context: context,
       barrierDismissible: false,
+      settings: _addScreen(doc.id),
       builder: (_) => AddAttachment(driver: driver, documentId: doc.id),
     );
   }
@@ -955,6 +998,7 @@ class _DocumentDetailsState extends State<DocumentDetails>
   }
 
   Future<void> openAttachment(VaultDocument doc, Attachment attachment) async {
+    final id = attachment.id;
     hideFields();
     await act(() async {
       final file = await driver.preview(doc.id, attachment);
@@ -962,6 +1006,7 @@ class _DocumentDetailsState extends State<DocumentDetails>
         if (!mounted || driver.stage != VaultStage.open) return;
         await Navigator.of(context).push(
           CupertinoPageRoute<void>(
+            settings: resumeFrom(this, (s) => s._reopenAttachment(id)),
             builder: (_) => AttachmentPreview(driver, doc.id, attachment, file),
           ),
         );
@@ -969,6 +1014,14 @@ class _DocumentDetailsState extends State<DocumentDetails>
         await driver.discardPreview(file);
       }
     });
+  }
+
+  void _reopenAttachment(String id) {
+    final doc = driver.documents
+        .where((item) => item.id == widget.documentId)
+        .firstOrNull;
+    final file = doc?.attachments.where((item) => item.id == id).firstOrNull;
+    if (doc != null && file != null) openAttachment(doc, file);
   }
 
   Future<void> reorder(VaultDocument doc) async {
@@ -1101,10 +1154,22 @@ class _DocumentDetailsState extends State<DocumentDetails>
                       ? null
                       : () async {
                           hideFields();
+                          final key = GlobalKey();
                           await Navigator.of(context).push<void>(
                             CupertinoPageRoute(
-                              builder: (_) =>
-                                  DocumentEditor(driver: driver, document: doc),
+                              settings: _recordScreen(
+                                doc.id,
+                                (d, item) => DocumentEditor(
+                                  key: key,
+                                  driver: d,
+                                  document: item,
+                                ),
+                              ),
+                              builder: (_) => DocumentEditor(
+                                key: key,
+                                driver: driver,
+                                document: doc,
+                              ),
                             ),
                           );
                         },
@@ -1287,7 +1352,13 @@ class _DocumentDetailsState extends State<DocumentDetails>
                                           ),
                                         for (final attachment in entry.value)
                                           AttachmentActionRow(
-                                            key: ValueKey(attachment.id),
+                                            key:
+                                                widget.location?.rows
+                                                    .putIfAbsent(
+                                                      attachment.id,
+                                                      GlobalKey.new,
+                                                    ) ??
+                                                ValueKey(attachment.id),
                                             driver: driver,
                                             document: doc,
                                             attachment: attachment,
@@ -1306,6 +1377,13 @@ class _DocumentDetailsState extends State<DocumentDetails>
                                             hideFields();
                                             Navigator.of(context).push<String>(
                                               CupertinoPageRoute(
+                                                settings: _recordScreen(
+                                                  doc.id,
+                                                  (d, item) => DocumentForm(
+                                                    driver: d,
+                                                    document: item,
+                                                  ),
+                                                ),
                                                 builder: (_) => DocumentForm(
                                                   driver: driver,
                                                   document: doc,
@@ -1519,7 +1597,13 @@ class AddAttachment extends StatefulWidget {
 
 class _AddAttachmentState extends State<AddAttachment> {
   final _label = TextEditingController();
-  SelectedAttachment? _selected;
+  final _pending = <SelectedAttachment>[];
+  bool _batch = false;
+
+  void _release(SelectedAttachment file) {
+    unawaited(file.release?.call().catchError((Object _) {}));
+  }
+
   TransferControl? _control, _failedControl;
   TransferPhase? _phase;
   String? _error;
@@ -1528,6 +1612,7 @@ class _AddAttachmentState extends State<AddAttachment> {
   @override
   void dispose() {
     _control?.interrupt();
+    _pending.forEach(_release);
     _label.dispose();
     super.dispose();
   }
@@ -1538,14 +1623,23 @@ class _AddAttachmentState extends State<AddAttachment> {
       _error = null;
     });
     try {
-      final selected = await widget.driver.pickFile();
-      if (!mounted || selected == null) return;
+      final selected = await widget.driver.pickFiles();
+      if (!mounted) {
+        selected.forEach(_release);
+        return;
+      }
+      if (selected.isEmpty) return;
       setState(() {
-        final useFilename = _selected == null || _label.text == _selected!.name;
+        final useFilename =
+            _pending.isEmpty || _batch || _label.text == _pending.first.name;
         _failedControl?.cancel();
         _failedControl = null;
-        _selected = selected;
-        if (useFilename) _label.text = selected.name;
+        _pending.forEach(_release);
+        _pending
+          ..clear()
+          ..addAll(selected);
+        _batch = selected.length > 1;
+        if (useFilename || _batch) _label.text = selected.first.name;
       });
     } on VaultException catch (error) {
       if (mounted) setState(() => _error = error.message);
@@ -1555,21 +1649,30 @@ class _AddAttachmentState extends State<AddAttachment> {
   }
 
   Future<void> submit() async {
-    final selection = _selected;
-    final label = _label.text.trim();
-    if (selection == null || label.isEmpty || _control != null) return;
-    final control = TransferControl();
-    setState(() {
-      _control = control;
-      _error = null;
-      _phase = TransferPhase.encrypting;
-    });
+    if (_pending.isEmpty || _control != null || _label.text.trim().isEmpty)
+      return;
+    late TransferControl control;
     try {
-      await widget.driver.attach(widget.documentId, selection, label, control, (
-        phase,
-      ) {
-        if (mounted) setState(() => _phase = phase);
-      });
+      while (_pending.isNotEmpty) {
+        final selection = _pending.first;
+        control = TransferControl();
+        setState(() {
+          _control = control;
+          _error = null;
+          _phase = TransferPhase.encrypting;
+        });
+        await widget.driver.attach(
+          widget.documentId,
+          selection,
+          _batch ? selection.name : _label.text.trim(),
+          control,
+          (phase) {
+            if (mounted) setState(() => _phase = phase);
+          },
+        );
+        if (!mounted || control.cancelled) return;
+        _release(_pending.removeAt(0));
+      }
       _control = null;
       _failedControl = null;
       if (mounted) Navigator.pop(context);
@@ -1587,7 +1690,7 @@ class _AddAttachmentState extends State<AddAttachment> {
   @override
   Widget build(BuildContext context) {
     final p = Palette(context);
-    final selection = _selected;
+    final selection = _pending.firstOrNull;
     return VaultSheet(
       title: 'Add Attachment',
       onCancel: () {
@@ -1620,11 +1723,15 @@ class _AddAttachmentState extends State<AddAttachment> {
             child: selection == null
                 ? CupertinoButton(
                     onPressed: _picking ? null : pick,
-                    child: const Text('Choose File'),
+                    child: Text(
+                      Platform.isAndroid ? 'Choose Files' : 'Choose File',
+                    ),
                   )
                 : VaultRow(
-                    title: selection.name,
-                    subtitle: selection.subtitle,
+                    title: _batch ? fileCount(_pending.length) : selection.name,
+                    subtitle: _batch
+                        ? _pending.map((file) => file.name).join(', ')
+                        : selection.subtitle,
                     leading: fileIcon(selection.kind, selection: true),
                     trailing: CupertinoButton(
                       padding: EdgeInsets.zero,
@@ -1637,22 +1744,26 @@ class _AddAttachmentState extends State<AddAttachment> {
                   ),
           ),
           const SizedBox(height: 15),
-          const SectionTitle('Label'),
-          const SizedBox(height: 6),
-          CupertinoTextField(
-            controller: _label,
-            placeholder: 'Attachment label',
-            enabled:
-                selection != null && _control == null && _failedControl == null,
-            maxLength: 180,
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              border: Border.all(color: p.separator),
-              borderRadius: BorderRadius.circular(12),
+          if (!_batch) ...[
+            const SectionTitle('Label'),
+            const SizedBox(height: 6),
+            CupertinoTextField(
+              controller: _label,
+              placeholder: 'Attachment label',
+              enabled:
+                  selection != null &&
+                  _control == null &&
+                  _failedControl == null,
+              maxLength: 180,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                border: Border.all(color: p.separator),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (_) => submit(),
             ),
-            onChanged: (_) => setState(() {}),
-            onSubmitted: (_) => submit(),
-          ),
+          ],
           if (_phase case final phase?)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),

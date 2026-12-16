@@ -16,6 +16,7 @@ import 'driver.dart';
 import 'models.dart';
 
 class DeviceServices {
+  bool get locksOnInactivity => Platform.isAndroid;
   static bool get supportsDeviceUnlock => Platform.isAndroid || Platform.isIOS;
   static bool get supportsPasskeys => supportsDeviceUnlock;
   static bool get supportsShareSheet => !Platform.isLinux;
@@ -216,17 +217,31 @@ class DeviceServices {
     if (await directory.exists()) await directory.delete(recursive: true);
   }
 
-  Future<SelectedAttachment?> pick() async {
+  Future<List<SelectedAttachment>> pick() async {
     try {
-      if (Platform.isAndroid) return await _pickAndroid();
+      if (Platform.isAndroid) {
+        final records = await _platform.invokeListMethod<Object?>('pick') ?? [];
+        try {
+          return [
+            for (final record in records) await _inspectAndroid(record as Map),
+          ];
+        } catch (_) {
+          for (final record in records) {
+            await releaseSelection((record as Map)['id'] as String);
+          }
+          rethrow;
+        }
+      }
       final file = await openFile();
-      if (file == null) return null;
+      if (file == null) return [];
       final length = _size(await file.length());
       final header = Uint8List.fromList(
         await file.openRead(0, length < 512 ? length : 512)
             .expand((chunk) => chunk).toList(),
       );
-      return await _inspect(file.name, file.mimeType, header, length, file.openRead);
+      return [
+        await _inspect(file.name, file.mimeType, header, length, file.openRead),
+      ];
     } on VaultException {
       rethrow;
     } on Exception {
@@ -236,9 +251,7 @@ class DeviceServices {
     }
   }
 
-  Future<SelectedAttachment?> _pickAndroid() async {
-    final file = await _platform.invokeMapMethod<String, Object?>('pick');
-    if (file == null) return null;
+  Future<SelectedAttachment> _inspectAndroid(Map file) async {
     final length = _size(file['size'] as int);
     final token = file['id'] as String;
     final header = await _platform.invokeMethod<Uint8List>('header', token);
@@ -252,13 +265,18 @@ class DeviceServices {
       header,
       length,
       () => _read(token),
+      release: () => releaseSelection(token),
     );
   }
 
   static Future<SelectedAttachment> _inspect(
-    String name, String? declaredMime, Uint8List header, int length,
-    Stream<List<int>> Function() open,
-  ) {
+    String name,
+    String? declaredMime,
+    Uint8List header,
+    int length,
+    Stream<List<int>> Function() open, {
+    Future<void> Function()? release,
+  }) {
     final signature = FileKind.detect(header);
     final provided = declaredMime?.split(';').first.trim().toLowerCase();
     final inferred = lookupMimeType(name, headerBytes: header);
@@ -269,7 +287,14 @@ class DeviceServices {
     if (kind.hasKnownSignature && signature != kind) {
       throw const VaultException('The file does not match its declared format.');
     }
-    return SelectedAttachment.inspect(name, kind, length, open, mime: mime);
+    return SelectedAttachment.inspect(
+      name,
+      kind,
+      length,
+      open,
+      mime: mime,
+      release: release,
+    );
   }
 
   static int _size(int value) {
@@ -297,8 +322,9 @@ class DeviceServices {
     }
   }
 
-  Future<void> releaseSelection() async {
-    if (Platform.isAndroid) await _platform.invokeMethod<void>('release');
+  Future<void> releaseSelection([String? token]) async {
+    if (Platform.isAndroid)
+      await _platform.invokeMethod<void>('release', token);
   }
 
   Future<void> shareInvite(Uri link, Rect? origin) async {

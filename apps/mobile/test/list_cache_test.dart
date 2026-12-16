@@ -123,11 +123,13 @@ class _CacheDevice extends DeviceServices {
   @override
   Future<void> clearShares() async {}
   @override
-  Future<void> releaseSelection() async {}
+  Future<void> releaseSelection([String? token]) async {}
 }
 
 class _ScreenLockDevice extends _CacheDevice {
   _ScreenLockDevice(super.directory);
+  @override
+  bool get locksOnInactivity => true;
   bool enabled = false;
   bool dismissAuthentication = false;
   Uint8List? key;
@@ -239,6 +241,11 @@ void main() {
     expect(vault.screenLockAvailable, isTrue);
     expect(vault.screenLockEnabled, isFalse);
     await vault.unlock(passphrase);
+    await _waitForLists(vault);
+    vault.background();
+    expect(vault.stage, VaultStage.open);
+    vault.foreground();
+    expect(vault.stage, VaultStage.open);
     await _waitForLists(vault);
     await vault.setScreenLock(true);
     expect(vault.screenLockEnabled, isTrue);

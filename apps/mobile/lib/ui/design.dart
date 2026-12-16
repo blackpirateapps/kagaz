@@ -134,6 +134,7 @@ Future<T?> showVaultPopup<T>({
   required WidgetBuilder builder,
   bool barrierDismissible = true,
   bool semanticsDismissible = false,
+  RouteSettings? settings,
 }) {
   Widget adaptiveSheet(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= wideWindowWidth;
@@ -158,6 +159,7 @@ Future<T?> showVaultPopup<T>({
   if (MediaQuery.sizeOf(context).width < wideWindowWidth) {
     return showCupertinoModalPopup<T>(
       context: context,
+      routeSettings: settings,
       builder: adaptiveSheet,
       barrierDismissible: barrierDismissible,
       semanticsDismissible: semanticsDismissible,
@@ -166,6 +168,7 @@ Future<T?> showVaultPopup<T>({
   return showCupertinoDialog<T>(
     context: context,
     barrierDismissible: barrierDismissible,
+    routeSettings: settings,
     builder: adaptiveSheet,
   );
 }

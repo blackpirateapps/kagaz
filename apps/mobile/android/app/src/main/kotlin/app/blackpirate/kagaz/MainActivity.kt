@@ -1,10 +1,14 @@
 package app.blackpirate.kagaz
 
 import android.app.Activity
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -23,12 +27,27 @@ class MainActivity : FlutterFragmentActivity() {
     private var picker: MethodChannel.Result? = null
     private val screenLock = DeviceScreenLock(this)
     private var foreground = false
-    private var selection: Pair<String, Uri>? = null
+    private val selections = mutableMapOf<String, Uri>()
+    private var readerToken: String? = null
     private var reader: InputStream? = null
+
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF) {
+                importChannel?.channel?.invokeMethod("screenOff", null)
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         ScreenshotSettings.apply(window, allowed = false)
         super.onCreate(savedInstanceState)
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(screenOffReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(screenOffReceiver, filter)
+        }
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
     }
 
@@ -42,6 +61,13 @@ class MainActivity : FlutterFragmentActivity() {
         foreground = false
         ScreenshotSettings.apply(window, allowed = false)
         super.onPause()
+    }
+
+    override fun onStop() {
+        if (getSystemService(KeyguardManager::class.java)?.isDeviceLocked == true) {
+            importChannel?.channel?.invokeMethod("screenOff", null)
+        }
+        super.onStop()
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -100,21 +126,22 @@ class MainActivity : FlutterFragmentActivity() {
                             "beginRead" -> {
                                 closeReader()
                                 reader = open(token)
+                                readerToken = token
                                 null
                             }
                             "readChunk" -> {
-                                require(selection?.first == token && reader != null)
+                                require(readerToken == token && reader != null)
                                 val buffer = ByteArray(64 * 1024)
                                 val count = reader!!.read(buffer)
                                 if (count < 0) null else buffer.copyOf(count)
                             }
                             "endRead" -> {
-                                if (selection?.first == token) closeReader()
+                                if (readerToken == token) closeReader()
                                 null
                             }
                             "release" -> {
-                                closeReader()
-                                selection = null
+                                if (token == null || readerToken == token) closeReader()
+                                if (token == null) selections.clear() else selections.remove(token)
                                 null
                             }
                             else -> {
@@ -141,6 +168,7 @@ class MainActivity : FlutterFragmentActivity() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         try {
@@ -160,54 +188,64 @@ class MainActivity : FlutterFragmentActivity() {
         if (requestCode != PICK_FILE) return
         val result = picker ?: return
         picker = null
-        val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
-        if (uri == null) {
-            result.success(null)
+        if (resultCode != Activity.RESULT_OK || data == null) {
+            result.success(emptyList<Any>())
             return
+        }
+        val uris = buildSet<Uri> {
+            data.data?.let { add(it) }
+            data.clipData?.let { clip ->
+                for (index in 0 until clip.itemCount) clip.getItemAt(index).uri?.let { add(it) }
+            }
         }
         io.execute {
             try {
-                require(uri.scheme == "content")
-                val record = contentResolver.query(
-                    uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null
-                )?.use { cursor ->
-                    if (!cursor.moveToFirst()) null
-                    else {
-                        val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                        val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-                        val name = if (nameIndex < 0 || cursor.isNull(nameIndex)) {
-                            "Attachment"
-                        } else {
-                            cursor.getString(nameIndex)
-                        }
-                        val size = if (sizeIndex < 0 || cursor.isNull(sizeIndex)) -1L else cursor.getLong(sizeIndex)
-                        name to size
-                    }
+                val batch = mutableMapOf<String, Uri>()
+                val records = uris.map { uri ->
+                    val token = UUID.randomUUID().toString()
+                    batch[token] = uri
+                    describe(token, uri)
                 }
-                val size = if (record != null && record.second >= 0) record.second
-                    else contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
-                closeReader()
-                val token = UUID.randomUUID().toString()
-                selection = token to uri
-                val mime = contentResolver.getType(uri)
-                runOnUiThread {
-                    result.success(mapOf("id" to token, "name" to (record?.first ?: "Attachment"), "size" to size, "mime" to mime))
-                }
+                selections.putAll(batch)
+                runOnUiThread { result.success(records) }
             } catch (_: Exception) {
-                runOnUiThread { result.error("file_unavailable", "Choose the file again.", null) }
+                runOnUiThread { result.error("file_unavailable", "Choose the files again.", null) }
             }
         }
     }
 
+    private fun describe(token: String, uri: Uri): Map<String, Any?> {
+        require(uri.scheme == "content")
+        val record = contentResolver.query(
+            uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null
+        )?.use { cursor ->
+            if (!cursor.moveToFirst()) null
+            else {
+                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                val name = if (nameIndex < 0 || cursor.isNull(nameIndex)) {
+                    "Attachment"
+                } else {
+                    cursor.getString(nameIndex)
+                }
+                val size = if (sizeIndex < 0 || cursor.isNull(sizeIndex)) -1L else cursor.getLong(sizeIndex)
+                name to size
+            }
+        }
+        val size = if (record != null && record.second >= 0) record.second
+            else contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+        return mapOf("id" to token, "name" to (record?.first ?: "Attachment"), "size" to size, "mime" to contentResolver.getType(uri))
+    }
+
     private fun open(token: String?): InputStream {
-        val current = selection
-        require(current != null && current.first == token)
-        return requireNotNull(contentResolver.openInputStream(current.second))
+        val uri = requireNotNull(selections[token])
+        return requireNotNull(contentResolver.openInputStream(uri))
     }
 
     private fun closeReader() {
         val active = reader
         reader = null
+        readerToken = null
         active?.close()
     }
 
@@ -224,9 +262,10 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onDestroy() {
+        unregisterReceiver(screenOffReceiver)
         screenLock.close()
         importChannel?.close()
-        io.execute { runCatching { closeReader() }; selection = null }
+        io.execute { runCatching { closeReader() }; selections.clear() }
         io.shutdown()
         super.onDestroy()
     }

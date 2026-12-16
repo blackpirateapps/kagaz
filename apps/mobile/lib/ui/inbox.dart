@@ -9,6 +9,17 @@ import 'anchored_menu.dart';
 import 'attachment_thumbnail.dart';
 import 'design.dart';
 import 'documents.dart';
+import 'screen_history.dart';
+
+VaultScreen _organizeScreen(List<String> ids, bool create) => VaultScreen((
+  driver,
+) {
+  final files = driver.inbox.where((file) => ids.contains(file.id)).toList();
+  if (files.isEmpty) return null;
+  return create
+      ? DocumentForm(driver: driver, imports: files)
+      : _ImportDocumentPicker(driver, files);
+});
 
 class InboxScreen extends StatefulWidget {
   const InboxScreen({
@@ -230,8 +241,15 @@ class _InboxScreenState extends State<InboxScreen>
       bool? organize;
       try {
         if (!mounted || driver.stage != VaultStage.open) return;
+        final id = file.id;
         organize = await Navigator.of(context).push<bool>(
           CupertinoPageRoute(
+            settings: resumeFrom(this, (s) {
+              final current = s.driver.inbox
+                  .where((item) => item.id == id)
+                  .firstOrNull;
+              if (current != null) s._preview(current);
+            }),
             builder: (_) => AttachmentPreview.inbox(driver, file, staged),
           ),
         );
@@ -268,9 +286,17 @@ class _InboxScreenState extends State<InboxScreen>
         .where((file) => _selected.contains(file.id))
         .toList();
     if (files.isEmpty) return;
+    final ids = files.map((file) => file.id).toList();
     final create = await showVaultPopup<bool>(
       context: context,
       semanticsDismissible: true,
+      settings: resumeFrom(this, (s) {
+        s.setState(() {
+          s._selecting = true;
+          s._selected.addAll(ids);
+        });
+        s._organize();
+      }),
       builder: (context) => _OrganizeSheet(files.length),
     );
     if (!mounted || create == null) return;
@@ -279,6 +305,7 @@ class _InboxScreenState extends State<InboxScreen>
     if (create) {
       id = await Navigator.of(context).push<String>(
         CupertinoPageRoute(
+          settings: _organizeScreen(ids, true),
           builder: (_) => DocumentForm(driver: driver, imports: files),
         ),
       );
@@ -290,6 +317,7 @@ class _InboxScreenState extends State<InboxScreen>
     } else {
       id = await Navigator.of(context).push<String>(
         CupertinoPageRoute(
+          settings: _organizeScreen(ids, false),
           builder: (_) => _ImportDocumentPicker(driver, files),
         ),
       );
@@ -491,12 +519,7 @@ class _InboxScreenState extends State<InboxScreen>
                                         size: 38,
                                       ),
                                       onTap: () => Navigator.of(context).push(
-                                        CupertinoPageRoute<void>(
-                                          builder: (_) => DocumentDetails(
-                                            driver: driver,
-                                            documentId: destination.id,
-                                          ),
-                                        ),
+                                        documentRoute(driver, destination.id),
                                       ),
                                     ),
                                   ],

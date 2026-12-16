@@ -20,12 +20,14 @@ class SelectedAttachment {
     this.size,
     this.open, {
     this.dimensions,
+    this.release,
     String? mime,
   }) : _mime = mime;
   final String name;
   final FileKind kind;
   final int size;
   final Stream<List<int>> Function() open;
+  final Future<void> Function()? release;
   final ImageDimensions? dimensions;
   final String? _mime;
   String get mime => _mime ?? kind.mime;
@@ -37,8 +39,17 @@ class SelectedAttachment {
     int size,
     Stream<List<int>> Function() open, {
     String? mime,
+    Future<void> Function()? release,
   }) async {
-    if (!kind.isImage) return SelectedAttachment(name, kind, size, open, mime: mime);
+    if (!kind.isImage)
+      return SelectedAttachment(
+        name,
+        kind,
+        size,
+        open,
+        mime: mime,
+        release: release,
+      );
 
     final bytes = BytesBuilder(copy: false);
     await for (final chunk in open()) {
@@ -64,7 +75,15 @@ class SelectedAttachment {
     } finally {
       buffer.dispose();
     }
-    return SelectedAttachment(name, kind, size, open, dimensions: dimensions, mime: mime);
+    return SelectedAttachment(
+      name,
+      kind,
+      size,
+      open,
+      dimensions: dimensions,
+      mime: mime,
+      release: release,
+    );
   }
 }
 
@@ -134,10 +153,12 @@ abstract class VaultDriver extends ChangeNotifier {
   void lock();
   void background() => lock();
   void foreground() {}
+  void userActivity() {}
+  bool get restoreScreenAfterLock => false;
   Future<void> refresh();
   Future<void> save(VaultDocument document);
   Future<void> deleteDocument(String id);
-  Future<SelectedAttachment?> pickFile();
+  Future<List<SelectedAttachment>> pickFiles();
   Future<void> attach(
     String documentId,
     SelectedAttachment selection,

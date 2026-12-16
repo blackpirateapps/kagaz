@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/semantics.dart' show SemanticsActionEvent;
 
 import '../vault/driver.dart';
 import '../vault/invitation.dart';
@@ -10,6 +11,7 @@ import 'auto_import.dart';
 import 'design.dart';
 import 'documents.dart';
 import 'inbox.dart';
+import 'screen_history.dart';
 
 class KagazApp extends StatefulWidget {
   const KagazApp({
@@ -30,6 +32,34 @@ class KagazApp extends StatefulWidget {
 class _KagazAppState extends State<KagazApp> with WidgetsBindingObserver {
   late VaultStage _stage = widget.driver.stage;
   var _navigation = GlobalKey<NavigatorState>();
+  var _history = ScreenHistory();
+  var _location = VaultHomeLocation();
+  List<VaultScreen> _returnTo = [];
+  bool _restoring = false;
+
+  TextEditingController? _editing;
+
+  void _watchTextInput() {
+    final editable = FocusManager.instance.primaryFocus?.context
+        ?.findAncestorStateOfType<EditableTextState>();
+    final controller = editable?.widget.controller;
+    if (identical(controller, _editing)) return;
+    _editing?.removeListener(_recordActivity);
+    _editing = controller;
+    controller?.addListener(_recordActivity);
+  }
+
+  void _recordActivity() {
+    if (!_obscured) widget.driver.userActivity();
+  }
+
+  void _semanticsActivity(SemanticsActionEvent event) => _recordActivity();
+
+  bool _keyboardActivity(KeyEvent event) {
+    _recordActivity();
+    return false;
+  }
+
   bool _obscured = false;
   StreamSubscription<Uri>? _links;
   String? _invite;
@@ -39,6 +69,9 @@ class _KagazAppState extends State<KagazApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     if (widget.observeLifecycle) WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addSemanticsActionListener(_semanticsActivity);
+    FocusManager.instance.addListener(_watchTextInput);
+    HardwareKeyboard.instance.addHandler(_keyboardActivity);
     widget.driver.addListener(_changed);
     _links = widget.invitationLinks?.listen((uri) {
       if (_stage != VaultStage.signedOut && _stage != VaultStage.starting) {
@@ -60,13 +93,49 @@ class _KagazAppState extends State<KagazApp> with WidgetsBindingObserver {
     if (!mounted) return;
     setState(() {
       if (_stage != widget.driver.stage) {
-        _stage = widget.driver.stage;
+        final next = widget.driver.stage;
+        if (_stage == VaultStage.open &&
+            next == VaultStage.locked &&
+            widget.driver.restoreScreenAfterLock) {
+          if (!_restoring) _returnTo = _history.snapshot();
+        } else if (_stage != VaultStage.locked || next != VaultStage.open) {
+          _returnTo = [];
+          _location = VaultHomeLocation();
+        }
+        _restoring = false;
+        _history = ScreenHistory();
+        _stage = next;
         if (_stage != VaultStage.starting && _stage != VaultStage.signedOut) {
           _invite = null;
         }
         _navigation = GlobalKey<NavigatorState>();
       }
     });
+    if (_stage == VaultStage.open &&
+        _returnTo.isNotEmpty &&
+        !_restoring &&
+        !widget.driver.loading &&
+        !widget.driver.inboxLoading) {
+      _restoring = true;
+      final key = _navigation;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _restoreScreens(key));
+    }
+  }
+
+  Future<void> _restoreScreens(GlobalKey<NavigatorState> key) async {
+    for (final screen in _returnTo) {
+      if (!mounted || _navigation != key) return;
+      final navigator = key.currentState;
+      if (navigator == null || !screen.reopen(navigator, widget.driver)) break;
+      // Let the parent mount before re-entering a child sheet or page.
+      await WidgetsBinding.instance.endOfFrame;
+    }
+    if (mounted && _navigation == key) {
+      setState(() {
+        _returnTo = [];
+        _restoring = false;
+      });
+    }
   }
 
   @override
@@ -82,6 +151,10 @@ class _KagazAppState extends State<KagazApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     unawaited(_links?.cancel());
+    WidgetsBinding.instance.removeSemanticsActionListener(_semanticsActivity);
+    FocusManager.instance.removeListener(_watchTextInput);
+    _editing?.removeListener(_recordActivity);
+    HardwareKeyboard.instance.removeHandler(_keyboardActivity);
     widget.driver.removeListener(_changed);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -104,6 +177,7 @@ class _KagazAppState extends State<KagazApp> with WidgetsBindingObserver {
           if (language != 'en') Locale(language),
       ],
       navigatorKey: _navigation,
+      navigatorObservers: [_history],
       theme: Palette.theme.copyWith(brightness: brightness),
       debugShowCheckedModeBanner: false,
       builder: (context, child) {
@@ -120,7 +194,17 @@ class _KagazAppState extends State<KagazApp> with WidgetsBindingObserver {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              ExcludeSemantics(excluding: _obscured, child: child!),
+              Listener(
+                onPointerDown: (_) => driver.userActivity(),
+                onPointerMove: (_) => driver.userActivity(),
+                onPointerSignal: (_) => driver.userActivity(),
+                child: ExcludeSemantics(excluding: _obscured, child: child!),
+              ),
+              if (_stage == VaultStage.open && _returnTo.isNotEmpty)
+                ColoredBox(
+                  color: p.canvas,
+                  child: const Center(child: CupertinoActivityIndicator()),
+                ),
               if (_obscured)
                 ColoredBox(
                   color: p.canvas,
@@ -137,7 +221,7 @@ class _KagazAppState extends State<KagazApp> with WidgetsBindingObserver {
         );
       },
       home: _stage == VaultStage.open
-          ? _VaultHome(driver)
+          ? _VaultHome(driver, _location)
           : AccountGate(
               key: ValueKey((_stage, _invitationVersion)),
               driver: driver,
@@ -149,7 +233,8 @@ class _KagazAppState extends State<KagazApp> with WidgetsBindingObserver {
 }
 
 class _VaultHome extends StatefulWidget {
-  const _VaultHome(this.driver);
+  const _VaultHome(this.driver, this.location);
+  final VaultHomeLocation location;
   final VaultDriver driver;
 
   @override
@@ -158,8 +243,8 @@ class _VaultHome extends StatefulWidget {
 
 class _VaultHomeState extends State<_VaultHome> {
   final _navigationFocus = FocusNode(debugLabel: 'Vault navigation');
-  int _tab = 0;
-  bool _autoImport = false, _inboxFromVault = false;
+
+  VaultHomeLocation get location => widget.location;
 
   static const _destinations = [
     (0, CupertinoIcons.lock, CupertinoIcons.lock_fill, 'Vault'),
@@ -174,15 +259,15 @@ class _VaultHomeState extends State<_VaultHome> {
   }
 
   void _openAutoImport() => setState(() {
-    _autoImport = true;
-    _tab = 2;
+    location.autoImport = true;
+    location.tab = 2;
   });
 
   void _switchTab(int tab, {bool fromVault = false}) {
     _navigationFocus.requestFocus();
     setState(() {
-      _tab = tab;
-      _inboxFromVault = tab == 1 && fromVault;
+      location.tab = tab;
+      location.inboxFromVault = tab == 1 && fromVault;
     });
   }
 
@@ -191,12 +276,14 @@ class _VaultHomeState extends State<_VaultHome> {
     final p = Palette(context);
     final wide = MediaQuery.sizeOf(context).width >= wideWindowWidth;
     return PopScope(
-      canPop: !(_tab == 2 && _autoImport) && !(_tab == 1 && _inboxFromVault),
+      canPop:
+          !(location.tab == 2 && location.autoImport) &&
+          !(location.tab == 1 && location.inboxFromVault),
       onPopInvokedWithResult: (popped, _) {
         if (popped) return;
-        if (_tab == 2 && _autoImport) {
-          setState(() => _autoImport = false);
-        } else if (_tab == 1 && _inboxFromVault) {
+        if (location.tab == 2 && location.autoImport) {
+          setState(() => location.autoImport = false);
+        } else if (location.tab == 1 && location.inboxFromVault) {
           _switchTab(0);
         }
       },
@@ -236,12 +323,14 @@ class _VaultHomeState extends State<_VaultHome> {
                     children: [
                       Expanded(
                         child: IndexedStack(
-                          index: _tab,
+                          index: location.tab,
                           children: [
                             ExcludeFocus(
-                              excluding: _tab != 0,
+                              excluding: location.tab != 0,
                               child: VaultList(
-                                active: _tab == 0,
+                                key: location.listKey,
+                                location: widget.location,
+                                active: location.tab == 0,
                                 driver: widget.driver,
                                 openInbox: wide
                                     ? null
@@ -249,35 +338,39 @@ class _VaultHomeState extends State<_VaultHome> {
                               ),
                             ),
                             ExcludeFocus(
-                              excluding: _tab != 1,
+                              excluding: location.tab != 1,
                               child: InboxScreen(
+                                key: location.inboxKey,
                                 driver: widget.driver,
-                                active: _tab == 1,
+                                active: location.tab == 1,
                                 openSettings: _openAutoImport,
-                                backToVault: !wide && _inboxFromVault
+                                backToVault: !wide && location.inboxFromVault
                                     ? () => _switchTab(0)
                                     : null,
                               ),
                             ),
                             ExcludeFocus(
-                              excluding: _tab != 2,
+                              excluding: location.tab != 2,
                               child: IndexedStack(
-                                index: _autoImport ? 1 : 0,
+                                index: location.autoImport ? 1 : 0,
                                 children: [
                                   ExcludeFocus(
-                                    excluding: _autoImport,
+                                    excluding: location.autoImport,
                                     child: Settings(
                                       driver: widget.driver,
                                       openAutoImport: _openAutoImport,
                                     ),
                                   ),
                                   ExcludeFocus(
-                                    excluding: !_autoImport,
+                                    excluding: !location.autoImport,
                                     child: AutoImportScreen(
                                       driver: widget.driver,
-                                      active: _tab == 2 && _autoImport,
-                                      back: () =>
-                                          setState(() => _autoImport = false),
+                                      active:
+                                          location.tab == 2 &&
+                                          location.autoImport,
+                                      back: () => setState(
+                                        () => location.autoImport = false,
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -317,7 +410,7 @@ class _VaultHomeState extends State<_VaultHome> {
           for (final (index, icon, selectedIcon, label) in _destinations)
             Expanded(
               child: Semantics(
-                selected: _tab == index,
+                selected: location.tab == index,
                 child: CupertinoButton(
                   key: ValueKey('vault-tab-$index'),
                   padding: EdgeInsets.zero,
@@ -330,7 +423,7 @@ class _VaultHomeState extends State<_VaultHome> {
                         : 82,
                     padding: const EdgeInsets.symmetric(vertical: 3),
                     decoration: BoxDecoration(
-                      color: _tab == index
+                      color: location.tab == index
                           ? p.blueTint
                           : const Color(0x00000000),
                       borderRadius: BorderRadius.circular(14),
@@ -342,9 +435,11 @@ class _VaultHomeState extends State<_VaultHome> {
                           clipBehavior: Clip.none,
                           children: [
                             Icon(
-                              _tab == index ? selectedIcon : icon,
+                              location.tab == index ? selectedIcon : icon,
                               size: 25,
-                              color: _tab == index ? p.blue : p.secondary,
+                              color: location.tab == index
+                                  ? p.blue
+                                  : p.secondary,
                             ),
                             if (index == 1 && widget.driver.inboxCount > 0)
                               PositionedDirectional(
@@ -358,10 +453,10 @@ class _VaultHomeState extends State<_VaultHome> {
                           label,
                           style: TextStyle(
                             fontSize: 12,
-                            fontWeight: _tab == index
+                            fontWeight: location.tab == index
                                 ? FontWeight.w700
                                 : FontWeight.w400,
-                            color: _tab == index ? p.blue : p.secondary,
+                            color: location.tab == index ? p.blue : p.secondary,
                           ),
                         ),
                       ],
@@ -414,11 +509,11 @@ class _VaultHomeState extends State<_VaultHome> {
               Padding(
                 padding: const EdgeInsets.only(bottom: 4),
                 child: Semantics(
-                  selected: _tab == index,
+                  selected: location.tab == index,
                   child: CupertinoButton(
                     key: ValueKey('vault-tab-$index'),
                     borderRadius: BorderRadius.circular(10),
-                    color: _tab == index ? p.blueTint : null,
+                    color: location.tab == index ? p.blueTint : null,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
                       vertical: 8,
@@ -427,17 +522,17 @@ class _VaultHomeState extends State<_VaultHome> {
                     child: Row(
                       children: [
                         Icon(
-                          _tab == index ? selectedIcon : icon,
+                          location.tab == index ? selectedIcon : icon,
                           size: 20,
-                          color: _tab == index ? p.blue : p.secondary,
+                          color: location.tab == index ? p.blue : p.secondary,
                         ),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
                             label,
                             style: TextStyle(
-                              color: _tab == index ? p.blue : p.label,
-                              fontWeight: _tab == index
+                              color: location.tab == index ? p.blue : p.label,
+                              fontWeight: location.tab == index
                                   ? FontWeight.w600
                                   : FontWeight.w400,
                             ),

@@ -5,6 +5,7 @@ import '../vault/models.dart';
 import '../vault/invitation.dart';
 import '../vault/platform.dart';
 import 'design.dart';
+import 'screen_history.dart';
 
 class AccountGate extends StatefulWidget {
   const AccountGate({
@@ -538,6 +539,7 @@ class _SettingsState extends State<Settings> {
                             ),
                             onTap: () => Navigator.of(context).push(
                               CupertinoPageRoute<void>(
+                                settings: VaultScreen(ChangePassword.new),
                                 builder: (_) => ChangePassword(driver),
                               ),
                             ),
@@ -552,6 +554,7 @@ class _SettingsState extends State<Settings> {
                             subtitle: 'Generate a replacement recovery key',
                             onTap: () => Navigator.of(context).push(
                               CupertinoPageRoute<void>(
+                                settings: VaultScreen(_RecoveryKeyPage.new),
                                 builder: (_) => _RecoveryKeyPage(driver),
                               ),
                             ),
@@ -679,6 +682,7 @@ class _SettingsState extends State<Settings> {
                                 'Invite someone to create a Kagaz account',
                             onTap: () => Navigator.of(context).push(
                               CupertinoPageRoute<void>(
+                                settings: VaultScreen(_InvitePage.new),
                                 builder: (_) => _InvitePage(driver),
                               ),
                             ),
@@ -693,6 +697,7 @@ class _SettingsState extends State<Settings> {
                               ),
                               onTap: () => Navigator.of(context).push(
                                 CupertinoPageRoute<void>(
+                                  settings: VaultScreen(PasskeysPage.new),
                                   builder: (_) => PasskeysPage(driver),
                                 ),
                               ),

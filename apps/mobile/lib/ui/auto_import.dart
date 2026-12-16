@@ -7,6 +7,7 @@ import '../vault/import_models.dart';
 import '../vault/models.dart';
 import 'anchored_menu.dart';
 import 'design.dart';
+import 'screen_history.dart';
 
 class AutoImportScreen extends StatefulWidget {
   const AutoImportScreen({
@@ -238,8 +239,12 @@ class _AutoImportScreenState extends State<AutoImportScreen> {
   }
 
   Future<void> _devices() async {
-    await Navigator.of(context)
-        .push<void>(CupertinoPageRoute(builder: (_) => _ImportDevices(driver)));
+    await Navigator.of(context).push<void>(
+      CupertinoPageRoute(
+        settings: VaultScreen(_ImportDevices.new),
+        builder: (_) => _ImportDevices(driver),
+      ),
+    );
   }
 
   @override

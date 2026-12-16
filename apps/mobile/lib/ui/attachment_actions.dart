@@ -5,6 +5,7 @@ import '../vault/models.dart';
 import 'anchored_menu.dart';
 import 'attachment_thumbnail.dart';
 import 'design.dart';
+import 'screen_history.dart';
 
 enum _Action { view, move, copy, rename, export, properties, delete }
 
@@ -57,7 +58,7 @@ class _AttachmentActionRowState extends State<AttachmentActionRow> {
     if (mounted && action != null) await _run(action);
   }
 
-  Future<void> _run(_Action action) async {
+  Future<void> _run(_Action action, {GlobalKey? destinationKey}) async {
     if (!_enabled) return;
     if (action == _Action.view) {
       widget.onView();
@@ -76,13 +77,22 @@ class _AttachmentActionRowState extends State<AttachmentActionRow> {
           break;
         case _Action.properties:
           await Navigator.of(context).push<void>(
-            CupertinoPageRoute(builder: (_) => _PropertiesPage(attachment)),
+            CupertinoPageRoute(
+              settings: resumeFrom(this, (s) => s._run(_Action.properties)),
+              builder: (_) => _PropertiesPage(attachment),
+            ),
           );
         case _Action.move || _Action.copy:
           final copy = action == _Action.copy;
+          final key = destinationKey ?? GlobalKey();
           final target = await Navigator.of(context).push<_Target>(
             CupertinoPageRoute(
+              settings: resumeFrom(
+                this,
+                (s) => s._run(action, destinationKey: key),
+              ),
               builder: (_) => _DestinationPage(
+                key: key,
                 driver: driver,
                 source: document,
                 attachment: attachment,
@@ -97,7 +107,10 @@ class _AttachmentActionRowState extends State<AttachmentActionRow> {
           }
         case _Action.rename:
           final label = await Navigator.of(context).push<String>(
-            CupertinoPageRoute(builder: (_) => RenameAttachmentPage(attachment.label)),
+            CupertinoPageRoute(
+              settings: resumeFrom(this, (s) => s._run(_Action.rename)),
+              builder: (_) => RenameAttachmentPage(attachment.label),
+            ),
           );
           if (label != null && label != attachment.label && mounted) {
             await driver.rename(document.id, attachment, label);
@@ -241,6 +254,7 @@ typedef _Target = ({VaultDocument document, String? section});
 
 class _DestinationPage extends StatelessWidget {
   const _DestinationPage({
+    super.key,
     required this.driver,
     required this.source,
     required this.attachment,
@@ -255,6 +269,7 @@ class _DestinationPage extends StatelessWidget {
   Future<void> _choose(BuildContext context, VaultDocument? document) async {
     final result = await Navigator.of(context).push<_Target>(
       CupertinoPageRoute(
+        settings: _destinationSection(key as GlobalKey, document?.id),
         builder: (_) => _DestinationSectionPage(
           document: document,
           verb: copy ? 'Copy' : 'Move',
@@ -315,6 +330,17 @@ class _DestinationPage extends StatelessWidget {
     ),
   );
 }
+
+VaultScreen _destinationSection(GlobalKey key, String? id) =>
+    VaultScreen.action(() {
+      final context = key.currentContext;
+      if (context == null) return;
+      final page = context.widget as _DestinationPage;
+      final document = page.driver.documents
+          .where((item) => item.id == id)
+          .firstOrNull;
+      if (id == null || document != null) page._choose(context, document);
+    });
 
 class _DestinationSectionPage extends StatefulWidget {
   const _DestinationSectionPage({

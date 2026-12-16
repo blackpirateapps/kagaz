@@ -6,6 +6,7 @@ import '../vault/crypto.dart' show encodeBytes;
 import '../vault/driver.dart';
 import '../vault/models.dart';
 import 'design.dart';
+import 'screen_history.dart';
 
 class DocumentEditor extends StatefulWidget {
   const DocumentEditor({
@@ -116,8 +117,25 @@ class _DocumentEditorState extends State<DocumentEditor>
     if (_busy || ModalRoute.of(context)?.isCurrent != true) return;
     FocusManager.instance.primaryFocus?.unfocus();
     _hideFields();
+    final adding = field == null;
+    final id = field?.id;
+    final originalIndex = _initialFields.indexWhere((item) => item.id == id);
     final result = await showVaultPopup<_FieldSheetResult>(
       context: context,
+      settings: resumeFrom(this, (s) {
+        if (adding) {
+          s._openField();
+        } else {
+          final saved =
+              s._fields.where((f) => f.id == id).firstOrNull ??
+              (originalIndex >= 0 &&
+                      originalIndex < s.widget.document.fields.length &&
+                      s.widget.document.fields[originalIndex].id == null
+                  ? s._fields[originalIndex]
+                  : null);
+          if (saved != null) s._openField(saved);
+        }
+      }),
       builder: (_) => _FieldSheet(field: field),
     );
     if (!mounted || result == null || widget.driver.stage != VaultStage.open) {

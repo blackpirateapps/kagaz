@@ -13,6 +13,7 @@ import 'crypto.dart';
 import 'driver.dart';
 import 'models.dart';
 import 'import_models.dart';
+import 'inactivity_lock.dart';
 import 'platform.dart';
 import 'repository.dart';
 
@@ -21,6 +22,7 @@ class MobileVault extends VaultDriver {
     if (supportsAutoImport) {
       _autoChannel.setMethodCallHandler((call) async {
         if (call.method == 'lock') lock();
+        if (call.method == 'screenOff') _automaticLock();
       });
     }
   }
@@ -51,6 +53,21 @@ class MobileVault extends VaultDriver {
   VaultRepository? _resumedTransfersFor;
   int _generation = 0, _external = 0;
   Timer? _backgroundTimer, _shareTimer;
+  late final _inactivity = InactivityLock(_automaticLock);
+  @override
+  bool restoreScreenAfterLock = false;
+
+  bool get _usesIdleLock => device.locksOnInactivity && _stage == VaultStage.open;
+
+  void _automaticLock() {
+    lock(restoreScreen: _stage == VaultStage.open || restoreScreenAfterLock);
+  }
+
+  @override
+  void userActivity() {
+    if (_usesIdleLock && !_background) _inactivity.activity();
+  }
+
   static const _autoChannel = MethodChannel(
     'app.blackpirate.kagaz/auto-import',
   );
@@ -142,12 +159,13 @@ class MobileVault extends VaultDriver {
       return result;
     } finally {
       _external--;
-      if (_background && _external == 0) lock();
+      if (_background && _external == 0 && !_usesIdleLock) lock();
     }
   }
 
   @override
   void foreground() {
+    _inactivity.checkExpired();
     _background = false;
     _backgroundTimer?.cancel();
     if (_account != null && supportsAutoImport) {
@@ -169,6 +187,7 @@ class MobileVault extends VaultDriver {
   void background() {
     if (_background) return;
     _background = true;
+    if (_usesIdleLock) return;
     if (_external == 0) {
       lock();
     } else {
@@ -574,6 +593,7 @@ class MobileVault extends VaultDriver {
     _repository?.close();
     _repository = VaultRepository(api, crypto, device, owner, key);
     _stage = VaultStage.open;
+    userActivity();
     _documents = [];
     _syncError = null;
     _loading = true;
@@ -869,7 +889,9 @@ class MobileVault extends VaultDriver {
   }
 
   @override
-  void lock({bool restartSetup = true}) {
+  void lock({bool restartSetup = true, bool? restoreScreen}) {
+    restoreScreenAfterLock = restoreScreen ?? _usesIdleLock;
+    _inactivity.stop();
     _generation++;
     _backgroundTimer?.cancel();
     _repository?.close();
@@ -1031,8 +1053,17 @@ class MobileVault extends VaultDriver {
   });
 
   @override
-  Future<SelectedAttachment?> pickFile() =>
-      _guard(() => _platform(device.pick));
+  Future<List<SelectedAttachment>> pickFiles() => _guard(() async {
+    List<SelectedAttachment> selected = [];
+    try {
+      return await _platform(() async => selected = await device.pick());
+    } catch (_) {
+      for (final file in selected) {
+        await file.release?.call();
+      }
+      rethrow;
+    }
+  });
 
   @override
   Future<void> attach(
@@ -1055,11 +1086,6 @@ class MobileVault extends VaultDriver {
       documentId,
       (items) => [...items.where((item) => item.id != added.id), added],
     );
-    try {
-      await device.releaseSelection();
-    } on Exception {
-      // Lock and app disposal also release the picker handle.
-    }
   });
 
   @override
@@ -1190,6 +1216,7 @@ class MobileVault extends VaultDriver {
   @override
   void dispose() {
     _disposed = true;
+    _inactivity.stop();
     _generation++;
     _backgroundTimer?.cancel();
     _shareTimer?.cancel();

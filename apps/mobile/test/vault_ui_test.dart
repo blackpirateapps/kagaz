@@ -93,7 +93,16 @@ class _SyntheticVault extends VaultDriver {
         size: size,
       );
 
-  int commits = 0;
+  int commits = 0, failOnAttempt = 0;
+  @override
+  bool restoreScreenAfterLock = false;
+
+  @override
+  Future<void> unlock(String password) async {
+    stage = VaultStage.open;
+    notifyListeners();
+  }
+
   int saves = 0;
   VaultException? nextSaveError;
   Completer<void>? saveGate;
@@ -164,7 +173,11 @@ class _SyntheticVault extends VaultDriver {
   );
 
   @override
-  Future<SelectedAttachment?> pickFile() async => selection;
+  Future<List<SelectedAttachment>> pickFiles() async => [
+    selection,
+    ...additionalFiles,
+  ];
+  final additionalFiles = <SelectedAttachment>[];
 
   @override
   Future<void> attach(
@@ -174,7 +187,7 @@ class _SyntheticVault extends VaultDriver {
     TransferControl control,
     void Function(TransferPhase) onPhase,
   ) async {
-    if (commits++ == 0)
+    if (commits++ == failOnAttempt)
       throw const VaultException('Upload interrupted. Retry to continue.');
     final index = _docs.indexWhere((doc) => doc.id == documentId);
     final doc = _docs[index];
@@ -188,7 +201,7 @@ class _SyntheticVault extends VaultDriver {
       attachments: [
         ...doc.attachments,
         Attachment(
-          id: '5',
+          id: 'uploaded-$commits',
           label: label,
           filename: selection.name,
           kind: selection.kind,
@@ -451,6 +464,47 @@ void main() {
       );
     await icons.load();
   });
+  testWidgets(
+    'automatic lock restores the attachment sheet after authentication',
+    (tester) async {
+      final vault = _SyntheticVault()..restoreScreenAfterLock = true;
+      await _show(tester, vault);
+      await _tapText(tester, 'Aadhaar Card');
+      await _tapText(tester, '+ Add');
+      vault.lock();
+      await tester.pumpAndSettle();
+      expect(find.text('Unlock Vault'), findsOneWidget);
+      expect(find.text('Choose File', skipOffstage: false), findsNothing);
+      expect(find.text('Aadhaar Card', skipOffstage: false), findsNothing);
+      await vault.unlock('fixture');
+      await tester.pumpAndSettle();
+      expect(find.text('Choose File').hitTestable(), findsOneWidget);
+      await _tapText(tester, 'Cancel');
+      expect(find.text('+ Add').hitTestable(), findsOneWidget);
+    },
+  );
+
+  testWidgets('retry uploads only the remaining selected attachments', (
+    tester,
+  ) async {
+    final vault = _SyntheticVault()..failOnAttempt = 1;
+    vault.additionalFiles.add(
+      const SelectedAttachment('second.pdf', FileKind.pdf, 400, Stream.empty),
+    );
+    await _show(tester, vault);
+    await _tapText(tester, 'Aadhaar Card');
+    await _tapText(tester, '+ Add');
+    await _tapText(tester, 'Choose File');
+    expect(find.text('2 files').hitTestable(), findsOneWidget);
+    await _tapText(tester, 'Add');
+    await _tapText(tester, 'Retry');
+    expect(vault.commits, 3);
+    expect(
+      vault.documents.first.attachments.skip(4).map((file) => file.label),
+      ['aadhaar-small.pdf', 'second.pdf'],
+    );
+  });
+
   testWidgets('username signup sends the invite and leaves vault setup separate', (tester) async {
     final vault = _SyntheticVault()..stage = VaultStage.signedOut;
     await _show(tester, vault);
