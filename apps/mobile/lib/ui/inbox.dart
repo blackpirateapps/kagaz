@@ -230,7 +230,8 @@ class _InboxScreenState extends State<InboxScreen>
     }
   }
 
-  Future<void> _preview(InboxFile file) async {
+  Future<void> _preview(InboxFile file, [PreviewLocation? restored]) async {
+    final location = restored ?? PreviewLocation();
     if (_busy) return;
     setState(() {
       _busy = true;
@@ -241,16 +242,20 @@ class _InboxScreenState extends State<InboxScreen>
       bool? organize;
       try {
         if (!mounted || driver.stage != VaultStage.open) return;
-        final id = file.id;
         organize = await Navigator.of(context).push<bool>(
           CupertinoPageRoute(
-            settings: resumeFrom(this, (s) {
+            settings: resumeWith(this, (file.id, location), (s, args) {
               final current = s.driver.inbox
-                  .where((item) => item.id == id)
+                  .where((item) => item.id == args.$1)
                   .firstOrNull;
-              if (current != null) s._preview(current);
+              if (current != null) s._preview(current, args.$2);
             }),
-            builder: (_) => AttachmentPreview.inbox(driver, file, staged),
+            builder: (_) => AttachmentPreview.inbox(
+              driver,
+              file,
+              staged,
+              location: location,
+            ),
           ),
         );
       } finally {
@@ -290,7 +295,7 @@ class _InboxScreenState extends State<InboxScreen>
     final create = await showVaultPopup<bool>(
       context: context,
       semanticsDismissible: true,
-      settings: resumeFrom(this, (s) {
+      settings: resumeWith(this, ids, (s, ids) {
         s.setState(() {
           s._selecting = true;
           s._selected.addAll(ids);

@@ -756,6 +756,11 @@ VaultScreen _recordScreen(
   return doc == null ? null : build(driver, doc);
 });
 
+VaultScreen _editorScreen(String id, GlobalKey key) => _recordScreen(
+  id,
+  (driver, doc) => DocumentEditor(key: key, driver: driver, document: doc),
+);
+
 class DocumentDetails extends StatefulWidget {
   const DocumentDetails({
     super.key,
@@ -997,8 +1002,12 @@ class _DocumentDetailsState extends State<DocumentDetails>
     });
   }
 
-  Future<void> openAttachment(VaultDocument doc, Attachment attachment) async {
-    final id = attachment.id;
+  Future<void> openAttachment(
+    VaultDocument doc,
+    Attachment attachment, [
+    PreviewLocation? restored,
+  ]) async {
+    final location = restored ?? PreviewLocation();
     hideFields();
     await act(() async {
       final file = await driver.preview(doc.id, attachment);
@@ -1006,8 +1015,17 @@ class _DocumentDetailsState extends State<DocumentDetails>
         if (!mounted || driver.stage != VaultStage.open) return;
         await Navigator.of(context).push(
           CupertinoPageRoute<void>(
-            settings: resumeFrom(this, (s) => s._reopenAttachment(id)),
-            builder: (_) => AttachmentPreview(driver, doc.id, attachment, file),
+            settings: resumeWith(this, (
+              attachment.id,
+              location,
+            ), (s, args) => s._reopenAttachment(args.$1, args.$2)),
+            builder: (_) => AttachmentPreview(
+              driver,
+              doc.id,
+              attachment,
+              file,
+              location: location,
+            ),
           ),
         );
       } finally {
@@ -1016,12 +1034,12 @@ class _DocumentDetailsState extends State<DocumentDetails>
     });
   }
 
-  void _reopenAttachment(String id) {
+  void _reopenAttachment(String id, PreviewLocation location) {
     final doc = driver.documents
         .where((item) => item.id == widget.documentId)
         .firstOrNull;
     final file = doc?.attachments.where((item) => item.id == id).firstOrNull;
-    if (doc != null && file != null) openAttachment(doc, file);
+    if (doc != null && file != null) openAttachment(doc, file, location);
   }
 
   Future<void> reorder(VaultDocument doc) async {
@@ -1029,6 +1047,12 @@ class _DocumentDetailsState extends State<DocumentDetails>
     final items = doc.attachments.toList();
     final result = await showVaultPopup<List<String>>(
       context: context,
+      settings: resumeWith(this, doc.id, (s, id) {
+        final current = s.driver.documents
+            .where((doc) => doc.id == id)
+            .firstOrNull;
+        if (current != null) s.reorder(current);
+      }),
       builder: (context) => VaultSheet(
         title: 'Reorder Attachments',
         action: CupertinoButton(
@@ -1157,14 +1181,7 @@ class _DocumentDetailsState extends State<DocumentDetails>
                           final key = GlobalKey();
                           await Navigator.of(context).push<void>(
                             CupertinoPageRoute(
-                              settings: _recordScreen(
-                                doc.id,
-                                (d, item) => DocumentEditor(
-                                  key: key,
-                                  driver: d,
-                                  document: item,
-                                ),
-                              ),
+                              settings: _editorScreen(doc.id, key),
                               builder: (_) => DocumentEditor(
                                 key: key,
                                 driver: driver,
@@ -2296,11 +2313,18 @@ class AttachmentPreview extends StatefulWidget {
     this.attachment,
     this.file, {
     super.key,
+    required this.location,
   }) : inbox = null;
-  AttachmentPreview.inbox(this.driver, InboxFile source, this.file, {super.key})
-    : inbox = source,
-      attachment = source.attachment,
-      documentId = null;
+  AttachmentPreview.inbox(
+    this.driver,
+    InboxFile source,
+    this.file, {
+    super.key,
+    required this.location,
+  }) : inbox = source,
+       attachment = source.attachment,
+       documentId = null;
+  final PreviewLocation location;
   final VaultDriver driver;
   final String? documentId;
   final InboxFile? inbox;
@@ -2315,6 +2339,16 @@ class _AttachmentPreviewState extends State<AttachmentPreview> {
   String? _error;
   bool _busy = false;
 
+  @override
+  void initState() {
+    super.initState();
+    if (widget.location.renaming) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _runAction('Rename');
+      });
+    }
+  }
+
   Future<void> menu() async {
     final action = await choices(context, _attachment.label, [
       'Rename',
@@ -2322,7 +2356,12 @@ class _AttachmentPreviewState extends State<AttachmentPreview> {
       'Export',
       widget.inbox == null ? 'Remove' : 'Delete',
     ], (item) => item);
-    if (!mounted || action == null || _busy) return;
+    if (!mounted || action == null) return;
+    await _runAction(action);
+  }
+
+  Future<void> _runAction(String action) async {
+    if (_busy) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -2330,10 +2369,13 @@ class _AttachmentPreviewState extends State<AttachmentPreview> {
     try {
       switch (action) {
         case 'Rename':
+          widget.location.renaming = true;
           final label = await Navigator.of(context).push<String>(
             CupertinoPageRoute(builder: (_) => RenameAttachmentPage(_attachment.label)),
           );
-          if (label == null || !mounted) return;
+          if (!mounted || widget.driver.stage != VaultStage.open) return;
+          widget.location.renaming = false;
+          if (label == null) return;
           final driver = widget.driver;
           if (widget.inbox case final item?) {
             final current = driver.inbox.firstWhere(

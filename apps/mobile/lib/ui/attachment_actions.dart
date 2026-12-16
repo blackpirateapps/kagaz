@@ -87,10 +87,10 @@ class _AttachmentActionRowState extends State<AttachmentActionRow> {
           final key = destinationKey ?? GlobalKey();
           final target = await Navigator.of(context).push<_Target>(
             CupertinoPageRoute(
-              settings: resumeFrom(
-                this,
-                (s) => s._run(action, destinationKey: key),
-              ),
+              settings: resumeWith(this, (
+                action,
+                key,
+              ), (s, args) => s._run(args.$1, destinationKey: args.$2)),
               builder: (_) => _DestinationPage(
                 key: key,
                 driver: driver,

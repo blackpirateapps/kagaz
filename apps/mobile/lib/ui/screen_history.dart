@@ -45,6 +45,14 @@ VaultScreen? resumeFrom<S extends State>(S parent, void Function(S) open) {
   });
 }
 
+/// Bind only the route arguments here. A closure created alongside a page
+/// builder can otherwise share its captured document or preview file.
+VaultScreen? resumeWith<S extends State, A>(
+  S parent,
+  A arguments,
+  void Function(S, A) open,
+) => resumeFrom(parent, (current) => open(current, arguments));
+
 class ScreenHistory extends NavigatorObserver {
   final _routes = <Route<dynamic>>[];
 
@@ -67,6 +75,10 @@ class ScreenHistory extends NavigatorObserver {
   void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
     _routes.remove(route);
   }
+}
+
+class PreviewLocation {
+  bool renaming = false;
 }
 
 class DocumentLocation {

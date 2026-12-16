@@ -122,7 +122,8 @@ class _DocumentEditorState extends State<DocumentEditor>
     final originalIndex = _initialFields.indexWhere((item) => item.id == id);
     final result = await showVaultPopup<_FieldSheetResult>(
       context: context,
-      settings: resumeFrom(this, (s) {
+      settings: resumeWith(this, (adding, id, originalIndex), (s, arguments) {
+        final (adding, id, originalIndex) = arguments;
         if (adding) {
           s._openField();
         } else {

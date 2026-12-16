@@ -230,6 +230,22 @@ class _SyntheticVault extends VaultDriver {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _PreviewVault extends _SyntheticVault {
+  _PreviewVault() {
+    _docs[0] = VaultDocument(
+      id: 'fixture', title: 'Fixture', category: Category.other, style: RecordStyle.blank,
+      attachments: [_SyntheticVault._file('file', 'Attachment', FileKind.other, 10)],
+    );
+    restoreScreenAfterLock = true;
+  }
+  int previewReads = 0;
+  @override
+  Future<File> preview(String documentId, Attachment file) async =>
+      File('fixture-preview-${++previewReads}');
+  @override
+  Future<void> discardPreview(File file) async {}
+}
+
 class _RecoveryVault extends _SyntheticVault {
   static const replacement = 'KG1-SYNTHETIC-RECOVERY-KEY';
   int activations = 0;
@@ -483,6 +499,24 @@ void main() {
       expect(find.text('+ Add').hitTestable(), findsOneWidget);
     },
   );
+
+  testWidgets('unlock reopens a fresh preview and its rename page', (tester) async {
+    final vault = _PreviewVault();
+    await _show(tester, vault);
+    await _tapText(tester, 'Fixture');
+    await tester.ensureVisible(find.text('Attachment').last);
+    await _tapText(tester, 'Attachment');
+    await tester.tap(find.bySemanticsLabel('Attachment actions'));
+    await tester.pumpAndSettle();
+    await _tapText(tester, 'Rename');
+    expect(find.text('Rename Attachment'), findsOneWidget);
+    vault.lock();
+    await tester.pumpAndSettle();
+    await vault.unlock('fixture');
+    await tester.pumpAndSettle();
+    expect(find.text('Rename Attachment'), findsOneWidget);
+    expect(vault.previewReads, 2);
+  });
 
   testWidgets('retry uploads only the remaining selected attachments', (
     tester,
