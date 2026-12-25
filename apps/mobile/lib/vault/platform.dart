@@ -336,20 +336,37 @@ class DeviceServices {
     );
   }
 
-  Future<void> share(File file, Attachment attachment, Rect? origin) async {
+  Future<void> share(
+    VaultPreview preview,
+    Attachment attachment,
+    Rect? origin,
+    void Function() checkPreview,
+  ) async {
     final filename = safeFilename(attachment.filename, attachment.kind);
     if (Platform.isLinux) {
       final destination = await getSaveLocation(suggestedName: filename);
-      if (destination != null) await file.copy(destination.path);
+      if (destination != null) {
+        checkPreview();
+        await File(destination.path).writeAsBytes(preview.bytes);
+      }
       return;
     }
-    await SharePlus.instance.share(
-      ShareParams(
-        files: [XFile(file.path, mimeType: attachment.mime)],
-        sharePositionOrigin: origin ?? const Rect.fromLTWH(1, 1, 1, 1),
-        fileNameOverrides: [filename],
-      ),
-    );
+    final directory = await previews();
+    final file = File('${directory.path}/${preview.id}.export.${attachment.kind.extension}');
+    try {
+      checkPreview();
+      await file.writeAsBytes(preview.bytes);
+      checkPreview();
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(file.path, mimeType: attachment.mime)],
+          sharePositionOrigin: origin ?? const Rect.fromLTWH(1, 1, 1, 1),
+          fileNameOverrides: [filename],
+        ),
+      );
+    } finally {
+      if (await file.exists()) await file.delete();
+    }
   }
 }
 

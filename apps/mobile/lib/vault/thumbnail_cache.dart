@@ -53,16 +53,9 @@ extension VaultThumbnails on VaultRepository {
       Uint8List? rendered;
       try {
         if (!current()) return null;
-        final download = await api.download(source.route);
-        if (!current()) {
-          await download.listen(null).cancel();
-          return null;
-        }
-        original = await crypto.decryptFileBytes(
-          download.timeout(const Duration(seconds: 25)),
-          source.key,
-          source.context,
+        original = await _readAttachment(
           attachment,
+          source,
           () {
             if (!current()) {
               throw const VaultException(
@@ -71,7 +64,6 @@ extension VaultThumbnails on VaultRepository {
               );
             }
           },
-          fileAad: source.fileAad,
         );
         if (!current()) return null;
         rendered = await _renderThumbnail(original, attachment.kind);

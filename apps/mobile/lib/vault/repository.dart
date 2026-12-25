@@ -20,6 +20,7 @@ part 'import_repository.dart';
 part 'list_cache.dart';
 part 'thumbnail_cache.dart';
 part 'attachment_transfer.dart';
+part 'attachment_cache.dart';
 
 class VaultRepository {
   VaultRepository(
@@ -43,7 +44,8 @@ class VaultRepository {
   final _inFlight = <String, Future<Json>>{};
   final _aborts = <String, TransferControl>{};
   final _selections = Map<SelectedAttachment, _Pending>.identity();
-  final _previews = <String, File>{};
+  final _previews = <VaultPreview>{};
+  final _fileReads = <String, Future<void>>{};
   Future<void> _thumbnailWork = Future.value();
   (String, Json)? _create;
   final _inboxRows = <String, Json>{};
@@ -66,6 +68,7 @@ class VaultRepository {
   }
 
   void close() {
+    if (_closed) return;
     _closed = true;
     vaultKey.dispose();
     _documentRows.clear();
@@ -79,8 +82,8 @@ class VaultRepository {
     for (final control in _aborts.values) {
       control.interrupt();
     }
-    for (final file in _previews.values) {
-      unawaited(_delete(file));
+    for (final preview in _previews) {
+      preview.clear();
     }
     _previews.clear();
   }
@@ -186,6 +189,15 @@ class VaultRepository {
 
   static Future<void> clearThumbnailCache(DeviceServices device, String account) =>
       _clearThumbnailCache(device, account);
+
+  static Future<void> clearAttachmentCache(DeviceServices device, String account) async {
+    try {
+      final directory = await _attachmentCacheDirectory(device, account);
+      if (await directory.exists()) await directory.delete(recursive: true);
+    } on Exception {
+      // The remaining files still require their keys.
+    }
+  }
 
   VaultDocument _decodeDocument(Json row, List<Json> attachments) {
     final id = row['id'] as String;
@@ -372,7 +384,7 @@ class VaultRepository {
     checkOpen();
     _documentRows.remove(doc.id);
     _attachmentRows.removeWhere((id, _) => id.startsWith('${doc.id}/'));
-    await _removeThumbnails(doc.id, doc.attachments.map((file) => file.id));
+    await _removeCachedFiles(doc.id, doc.attachments.map((file) => file.id));
     await _cacheDocumentChange();
   }
 
@@ -657,11 +669,11 @@ class VaultRepository {
     await _write('DELETE', 'documents/$doc/attachments/$attachment', {});
     checkOpen();
     _attachmentRows.remove('$doc/$attachment');
-    await _removeThumbnails(doc, [attachment]);
+    await _removeCachedFiles(doc, [attachment]);
     await _cacheDocumentChange();
   }
 
-  Future<File> preview(String doc, Attachment attachment) =>
+  Future<VaultPreview> preview(String doc, Attachment attachment) =>
       _previewFile(attachment, _attachmentSource(doc, attachment.id));
 
   _FileSource _attachmentSource(String doc, String id) {
@@ -674,7 +686,7 @@ class VaultRepository {
     final key = _documentKey(doc);
     try {
       return (
-        route: 'documents/$doc/attachments/$id/download',
+        route: _fileRoute(doc, id),
         key: crypto.unwrap(key, row['wrappedKey'] as String, context.aad('attachment-key')),
         context: context,
         fileAad: importKey == null
@@ -686,33 +698,16 @@ class VaultRepository {
     }
   }
 
-  Future<File> _previewFile(Attachment attachment, _FileSource source) async {
-    File? partial;
+  Future<VaultPreview> _previewFile(Attachment attachment, _FileSource source) async {
     try {
-      final directory = await device.previews();
-      checkOpen();
-      final stem = '${directory.path}/${crypto.id()}';
-      partial = File('$stem.partial');
-      final response = await api.download(source.route);
-      await crypto.decryptFile(
-        response.timeout(const Duration(seconds: 25)),
-        partial,
-        source.key,
-        source.context,
-        attachment,
-        checkOpen,
-        fileAad: source.fileAad,
-      );
-      checkOpen();
-      final verified = await partial.rename(
-        '$stem.${attachment.kind.extension}',
-      );
-      _previews[verified.path] = verified;
+      final bytes = await _readAttachment(attachment, source, checkOpen);
       if (_closed) {
-        await discardPreview(verified);
+        bytes.fillRange(0, bytes.length, 0);
         checkOpen();
       }
-      return verified;
+      final preview = VaultPreview(crypto.id(), bytes);
+      _previews.add(preview);
+      return preview;
     } on VaultException {
       rethrow;
     } on Exception {
@@ -721,15 +716,14 @@ class VaultRepository {
       );
     } finally {
       source.key.dispose();
-      if (partial != null) await _delete(partial);
     }
   }
 
-  bool isPreview(File file) => !_closed && _previews.containsKey(file.path);
+  bool isPreview(VaultPreview preview) => !_closed && _previews.contains(preview);
 
-  Future<void> discardPreview(File file) async {
-    _previews.remove(file.path);
-    await _delete(file);
+  void discardPreview(VaultPreview preview) {
+    _previews.remove(preview);
+    preview.clear();
   }
 }
 

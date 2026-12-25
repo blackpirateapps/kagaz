@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui';
 
@@ -93,6 +92,14 @@ class PasskeyInfo {
   final DateTime createdAt;
 }
 
+class VaultPreview {
+  VaultPreview(this.id, this.bytes);
+  final String id;
+  final Uint8List bytes;
+
+  void clear() => bytes.fillRange(0, bytes.length, 0);
+}
+
 abstract class VaultDriver extends ChangeNotifier {
   VaultStage get stage;
   List<VaultDocument> get documents;
@@ -178,14 +185,14 @@ abstract class VaultDriver extends ChangeNotifier {
     required bool copy,
     String? section,
   }) async => throw const VaultException('Attachment transfer is unavailable.');
-  Future<File> preview(String documentId, Attachment attachment);
+  Future<VaultPreview> preview(String documentId, Attachment attachment);
   Future<Uint8List?> thumbnail(
     Attachment attachment, {
     String? documentId,
     required bool Function() visible,
   }) async => null;
-  Future<void> discardPreview(File file);
-  Future<void> export(File file, Attachment attachment, {Rect? origin});
+  Future<void> discardPreview(VaultPreview preview);
+  Future<void> export(VaultPreview preview, Attachment attachment, {Rect? origin});
   List<InboxFile> get inbox => const [];
   int get inboxCount => 0;
   bool get inboxLoading => false;
@@ -202,7 +209,7 @@ abstract class VaultDriver extends ChangeNotifier {
   ]) async {}
   Future<List<({String id, DateTime expires})>> importDevices() async => [];
   Future<void> revokeImportDevice(String id) async {}
-  Future<File> previewInbox(InboxFile file) =>
+  Future<VaultPreview> previewInbox(InboxFile file) =>
       throw const VaultException('This import is unavailable.');
   Future<void> renameInbox(InboxFile file, String label) =>
       throw const VaultException('This import is unavailable.');

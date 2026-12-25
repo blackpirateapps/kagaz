@@ -240,10 +240,10 @@ class _PreviewVault extends _SyntheticVault {
   }
   int previewReads = 0;
   @override
-  Future<File> preview(String documentId, Attachment file) async =>
-      File('fixture-preview-${++previewReads}');
+  Future<VaultPreview> preview(String documentId, Attachment file) async =>
+      VaultPreview('fixture-preview-${++previewReads}', Uint8List(0));
   @override
-  Future<void> discardPreview(File file) async {}
+  Future<void> discardPreview(VaultPreview preview) async {}
 }
 
 class _RecoveryVault extends _SyntheticVault {

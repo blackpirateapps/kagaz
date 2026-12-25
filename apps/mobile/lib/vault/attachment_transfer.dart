@@ -83,7 +83,7 @@ extension AttachmentTransfer on VaultRepository {
     final route = '$collection/$id';
     final control = TransferControl();
     _aborts[id] = control;
-    File? plaintext;
+    VaultPreview? plaintext;
     File? ciphertext;
     try {
       final verified = await preview(source.id, attachment);
@@ -135,13 +135,13 @@ extension AttachmentTransfer on VaultRepository {
           if (!copy) 'sourceDetails': _detailsAfterMove(source, attachment.id),
         };
         await crypto.encryptFile(
-          verified.openRead(), staged, fileKey, context, attachment.size, control,
+          Stream.value(verified.bytes), staged, fileKey, context, attachment.size, control,
         );
       } finally {
         fileKey.dispose();
         destinationKey.dispose();
       }
-      await discardPreview(verified);
+      discardPreview(verified);
       plaintext = null;
       checkOpen();
       final bytes = await staged.length();
@@ -152,7 +152,7 @@ extension AttachmentTransfer on VaultRepository {
       return (fingerprint, '$route/transfer', payload);
     } finally {
       _aborts.remove(id);
-      if (plaintext != null) await discardPreview(plaintext);
+      if (plaintext != null) discardPreview(plaintext);
       if (ciphertext != null) await _delete(ciphertext);
     }
   }
@@ -197,7 +197,7 @@ extension AttachmentTransfer on VaultRepository {
       final removedId = pending.$3['sourceId'] as String;
       _attachmentRows.remove('$sourceId/$removedId');
       updated.add(_applyTransferDocument(source));
-      thumbnailCleanup = _removeThumbnails(sourceId, [removedId]);
+      thumbnailCleanup = _removeCachedFiles(sourceId, [removedId]);
     }
     checkOpen();
     await _cacheDocumentChange();

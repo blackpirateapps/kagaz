@@ -203,3 +203,9 @@ All 47 mobile tests passed with Flutter 3.50.3. Flutter analysis reported inform
 
 - Saved Vault and Inbox metadata can restore the previous screen while a refresh runs in the background. The Vault refreshes stale metadata on reopen and foregrounding, refreshes every five minutes while open in the foreground, and supports pull to refresh.
 - Six focused Flutter tests passed, including restoring encrypted metadata after an offline restart and opening a stale snapshot while the service response is held. Live-account verification on the installed build is pending.
+
+## Seven-day encrypted attachment cache
+
+- Opening a document or Inbox attachment reuses its authenticated ciphertext for seven days from download. Thumbnails share the same download. Cached attachments are verified again before use, expired or corrupt entries are removed, and sign-out clears the account cache.
+- In-app image and PDF previews use memory. Attachment transfers also read decrypted bytes from memory. A confirmed export writes a readable copy to the chosen destination or stages one for the system share sheet.
+- The four focused Flutter cache tests passed, including concurrent preview and thumbnail requests, cached PDFs and Inbox files after offline restart, cipher authentication, cache expiry, and clearing preview bytes on lock. The preview navigation widget tests also passed. System sharing and PDF previews still need device checks.

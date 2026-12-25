@@ -403,7 +403,7 @@ void main() {
     },
   );
 
-  test('document thumbnails generate on demand and reopen from authenticated disk cache', () async {
+  test('document previews and thumbnails share authenticated downloads for seven days', () async {
     final directory = await Directory.systemTemp.createTemp('kagaz-doc-thumbnail');
     addTearDown(() => directory.delete(recursive: true));
     final device = _CacheDevice(directory);
@@ -438,14 +438,31 @@ void main() {
       api.downloads['$route/$fileId/download'] = await _encryptFixture(crypto, fileKey, fileContext.aad('attachment-file'), original);
     }
     final files = (await repo.load()).single.attachments;
+    final originals = {FileKind.png: _png, FileKind.pdf: _pdfFixture()};
     expect(await repo.thumbnail(files.first, document: doc.id, visible: () => false), isNull);
     expect(api.downloadReads, 0);
     final previews = <FileKind, Uint8List>{};
     for (final file in files) {
-      final preview = await repo.thumbnail(file, document: doc.id, visible: () => true);
+      final (opened, preview) = await (
+        repo.preview(doc.id, file),
+        repo.thumbnail(file, document: doc.id, visible: () => true),
+      ).wait;
+      expect(opened.bytes, originals[file.kind]);
+      repo.discardPreview(opened);
+      expect(opened.bytes, everyElement(0));
       expect(preview, isNotNull, reason: 'Generate a thumbnail for ${file.kind}');
       previews[file.kind] = preview!;
     }
+    expect(api.downloadReads, 2);
+    final cached = (await Directory('${directory.path}/$account/attachments-v1')
+        .list().toList()).whereType<File>().toList();
+    expect(cached, hasLength(2));
+    for (final entry in cached) {
+      expect(api.downloads.values.map(base64Encode),
+          contains(base64Encode(await entry.readAsBytes())));
+      await entry.setLastModified(DateTime.now().subtract(const Duration(days: 6)));
+    }
+    expect(await Directory('${directory.path}/preview').exists(), isFalse);
     final thumbnailDirectory = Directory('${directory.path}/$account/thumbnails-v1');
     final saved = (await thumbnailDirectory.list().toList()).whereType<File>().toList();
     expect(saved, hasLength(2));
@@ -462,15 +479,34 @@ void main() {
     final restored = (await restarted.restoreDocuments())!.single.attachments;
     for (final file in restored) {
       expect(await restarted.thumbnail(file, document: doc.id, visible: () => true), previews[file.kind]);
+      expect((await restarted.preview(doc.id, file)).bytes, originals[file.kind]);
     }
     expect(api.downloadReads, 2);
     for (final entry in saved) {
       await entry.writeAsString('tampered');
     }
+    expect(await restarted.thumbnail(restored.first, document: doc.id, visible: () => true), previews[restored.first.kind]);
+    expect(api.downloadReads, 2);
+    for (final entry in cached) {
+      await entry.writeAsBytes([1, 2, 3]);
+    }
+    await expectLater(restarted.preview(doc.id, restored.first), throwsA(isA<VaultException>()));
+    api.offline = false;
+    final fresh = await restarted.preview(doc.id, restored.first);
+    expect(fresh.bytes, originals[restored.first.kind]);
+    for (final entry in cached) {
+      await entry.setLastModified(DateTime.now().subtract(const Duration(days: 8)));
+    }
+    await restarted.pruneAttachments();
+    expect(await cached.first.exists(), isFalse);
+    expect(await cached.last.exists(), isFalse);
+    api.offline = true;
     await expectLater(
-      restarted.thumbnail(restored.first, document: doc.id, visible: () => true),
+      restarted.preview(doc.id, restored.first),
       throwsA(isA<VaultException>()),
     );
+    restarted.close();
+    expect(fresh.bytes, everyElement(0));
   });
 
   test('Inbox restores multiple pages and import keys offline, with edits retained', () async {
@@ -586,6 +622,11 @@ void main() {
     expect(offlineApi.inboxReads, 0);
     expect(offlineApi.keyReads, 0);
     expect(await restarted.thumbnail(restarted.inbox.single.attachment, visible: () => true), thumbnail);
+    expect((await restarted.previewInbox(restarted.inbox.single)).bytes, _png);
     expect(offlineApi.downloadReads, 0);
+    final files = Directory('${directory.path}/$account/attachments-v1');
+    offlineApi.offline = false;
+    await restarted.signOut();
+    expect(await files.exists(), isFalse);
   });
 }

@@ -3039,14 +3039,14 @@ class AttachmentPreview extends StatefulWidget {
     this.driver,
     this.documentId,
     this.attachment,
-    this.file, {
+    this.preview, {
     super.key,
     required this.location,
   }) : inbox = null;
   AttachmentPreview.inbox(
     this.driver,
     InboxFile source,
-    this.file, {
+    this.preview, {
     super.key,
     required this.location,
   }) : inbox = source,
@@ -3057,7 +3057,7 @@ class AttachmentPreview extends StatefulWidget {
   final String? documentId;
   final InboxFile? inbox;
   final Attachment attachment;
-  final File file;
+  final VaultPreview preview;
   @override
   State<AttachmentPreview> createState() => _AttachmentPreviewState();
 }
@@ -3145,7 +3145,7 @@ class _AttachmentPreviewState extends State<AttachmentPreview> {
                 ? box.localToGlobal(Offset.zero) & box.size
                 : null;
             await widget.driver.export(
-              widget.file,
+              widget.preview,
               _attachment,
               origin: origin,
             );
@@ -3215,8 +3215,10 @@ class _AttachmentPreviewState extends State<AttachmentPreview> {
               ),
             Expanded(
               child: _attachment.kind == FileKind.pdf
-                  ? PdfViewer.file(
-                      widget.file.path,
+                  ? PdfViewer.data(
+                      widget.preview.bytes,
+                      sourceName: widget.preview.id,
+                      maxSizeToCacheOnMemory: widget.preview.bytes.length,
                       params: PdfViewerParams(
                         backgroundColor: p.canvas,
                         errorBannerBuilder:
@@ -3243,8 +3245,8 @@ class _AttachmentPreviewState extends State<AttachmentPreview> {
                     )
                   : InteractiveViewer(
                       child: Center(
-                        child: Image.file(
-                          widget.file,
+                        child: Image.memory(
+                          widget.preview.bytes,
                           semanticLabel: _attachment.label,
                           errorBuilder: (context, error, stackTrace) =>
                               const Notice(

@@ -601,7 +601,8 @@ class MobileVault extends VaultDriver {
 
   void _unlock(String owner, SecureKey key) {
     _repository?.close();
-    _repository = VaultRepository(api, crypto, device, owner, key);
+    final repo = VaultRepository(api, crypto, device, owner, key);
+    _repository = repo;
     _stage = VaultStage.open;
     userActivity();
     _documents = [];
@@ -616,6 +617,7 @@ class MobileVault extends VaultDriver {
     notifyListeners();
     unawaited(_syncDocuments(restore: true));
     unawaited(_refreshInbox(restore: true));
+    unawaited(repo.pruneAttachments());
     if (supportsAutoImport) unawaited(_activateAutoImport());
   }
 
@@ -900,6 +902,7 @@ class MobileVault extends VaultDriver {
       await Future.wait([
         VaultRepository.clearListCache(device, owner),
         VaultRepository.clearThumbnailCache(device, owner),
+        VaultRepository.clearAttachmentCache(device, owner),
       ]);
     }
   }
@@ -1200,7 +1203,7 @@ class MobileVault extends VaultDriver {
   }
 
   @override
-  Future<File> preview(String documentId, Attachment attachment) =>
+  Future<VaultPreview> preview(String documentId, Attachment attachment) =>
       _guard(() => _open.preview(documentId, attachment));
 
   @override
@@ -1212,20 +1215,27 @@ class MobileVault extends VaultDriver {
       _open.thumbnail(attachment, document: documentId, visible: visible));
 
   @override
-  Future<void> discardPreview(File file) async {
-    await FileImage(file).evict();
-    final repo = _repository;
-    if (repo != null) await repo.discardPreview(file);
+  Future<void> discardPreview(VaultPreview preview) async {
+    final eviction = MemoryImage(preview.bytes).evict();
+    _repository?.discardPreview(preview);
+    preview.clear();
+    await eviction;
   }
 
   @override
-  Future<void> export(File file, Attachment attachment, {Rect? origin}) =>
+  Future<void> export(VaultPreview preview, Attachment attachment, {Rect? origin}) =>
       _guard(() async {
-        if (!_open.isPreview(file) || !await file.exists())
-          throw const VaultException(
-            'Open the attachment again before exporting.',
-          );
-        await _platform(() => device.share(file, attachment, origin));
+        final repo = _open;
+        void checkPreview() {
+          if (!repo.isPreview(preview)) {
+            throw const VaultException('Open the attachment again before exporting.');
+          }
+        }
+
+        checkPreview();
+        await _platform(() => device.share(
+          preview, attachment, origin, checkPreview,
+        ));
         if (!supportsShareSheet) return;
         _shareTimer?.cancel();
         _shareTimer = Timer(
@@ -1477,7 +1487,7 @@ class MobileVault extends VaultDriver {
   }
 
   @override
-  Future<File> previewInbox(InboxFile file) =>
+  Future<VaultPreview> previewInbox(InboxFile file) =>
       _guard(() => _open.previewImport(file));
 
   @override
