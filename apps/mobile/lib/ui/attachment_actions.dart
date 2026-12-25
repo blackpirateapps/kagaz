@@ -34,6 +34,9 @@ class AttachmentActionRow extends StatefulWidget {
     required this.onView,
     this.enabled = true,
     this.compact = false,
+    this.selected,
+    this.onSelect,
+    this.dragHandle,
   });
 
   final VaultDriver driver;
@@ -42,6 +45,9 @@ class AttachmentActionRow extends StatefulWidget {
   final VoidCallback onView;
   final bool enabled;
   final bool compact;
+  final bool? selected;
+  final VoidCallback? onSelect;
+  final Widget? dragHandle;
 
   @override
   State<AttachmentActionRow> createState() => _AttachmentActionRowState();
@@ -157,6 +163,8 @@ class _AttachmentActionRowState extends State<AttachmentActionRow> {
   Widget build(BuildContext context) {
     final attachment = widget.attachment;
     final controlSize = widget.compact ? 36.0 : 48.0;
+    final selecting = widget.selected != null;
+    final p = Palette(context);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -165,14 +173,24 @@ class _AttachmentActionRowState extends State<AttachmentActionRow> {
           children: [
             Expanded(
               child: GestureDetector(
-                onLongPress: _enabled ? _openMenu : null,
-                onSecondaryTap: _enabled ? _openMenu : null,
+                onLongPress: _enabled && !selecting ? _openMenu : null,
+                onSecondaryTap: _enabled && !selecting ? _openMenu : null,
                 child: VaultRow(
                   title: attachment.label,
                   subtitle: attachment.subtitle,
                   compact: widget.compact,
                   titleSize: widget.compact ? 15 : 17,
                   padding: 6,
+                  selected: widget.selected,
+                  trailing: selecting
+                      ? Icon(
+                          widget.selected!
+                              ? CupertinoIcons.check_mark_circled_solid
+                              : CupertinoIcons.circle,
+                          size: 22,
+                          color: widget.selected! ? p.blue : p.secondary,
+                        )
+                      : null,
                   leading: AttachmentThumbnail(
                     key: ValueKey(attachment.id),
                     driver: widget.driver,
@@ -180,7 +198,9 @@ class _AttachmentActionRowState extends State<AttachmentActionRow> {
                     documentId: widget.document.id,
                     fallback: fileIcon(attachment.kind),
                   ),
-                  onTap: _enabled ? widget.onView : null,
+                  onTap: _enabled
+                      ? (selecting ? widget.onSelect : widget.onView)
+                      : null,
                 ),
               ),
             ),
@@ -190,7 +210,7 @@ class _AttachmentActionRowState extends State<AttachmentActionRow> {
                 height: controlSize,
                 child: const CupertinoActivityIndicator(),
               )
-            else
+            else if (!selecting)
               OverflowMenuButton(
                 label: _menuLabel,
                 enabled: _enabled,
@@ -198,6 +218,7 @@ class _AttachmentActionRowState extends State<AttachmentActionRow> {
                 onSelected: _run,
                 compact: widget.compact,
               ),
+            ?widget.dragHandle,
             const SizedBox(width: 4),
           ],
         ),

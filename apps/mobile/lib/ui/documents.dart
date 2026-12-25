@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/gestures.dart' show kPrimaryButton;
 import 'package:flutter/services.dart';
 import 'package:pdfrx/pdfrx.dart';
 
@@ -900,6 +903,12 @@ class DocumentDetails extends StatefulWidget {
   State<DocumentDetails> createState() => _DocumentDetailsState();
 }
 
+typedef _SectionMove = ({
+  Map<String, String?> previous,
+  String? destination,
+  bool createdSection,
+});
+
 class _DocumentDetailsState extends State<DocumentDetails>
     with WidgetsBindingObserver {
   final _revealed = <int>{};
@@ -909,7 +918,23 @@ class _DocumentDetailsState extends State<DocumentDetails>
   String? _copyStatus;
   Timer? _copyTimer;
   bool _working = false;
+  final _selectedAttachments = <String>{};
+  bool _selectingAttachments = false;
+  bool _draggingAttachments = false;
+  bool _savingSections = false;
+  _SectionMove? _lastSectionMove;
+  String? _sectionError;
+
   VaultDriver get driver => widget.driver;
+  VaultDocument? get _document =>
+      driver.documents.where((doc) => doc.id == widget.documentId).firstOrNull;
+
+  bool get _supportsAttachmentDrag => switch (defaultTargetPlatform) {
+    TargetPlatform.linux ||
+    TargetPlatform.macOS ||
+    TargetPlatform.windows => true,
+    _ => false,
+  };
 
   @override
   void initState() {
@@ -1006,6 +1031,377 @@ class _DocumentDetailsState extends State<DocumentDetails>
     }
   }
 
+  Set<String> _selectedIn(VaultDocument doc) => {
+    for (final file in doc.attachments)
+      if (_selectedAttachments.contains(file.id)) file.id,
+  };
+
+  void _cancelAttachmentSelection() => setState(() {
+    _selectingAttachments = false;
+    _selectedAttachments.clear();
+    _sectionError = null;
+  });
+
+  Future<void> _pickSectionForSelection(VaultDocument doc) async {
+    final selected = _selectedIn(doc);
+    if (selected.isEmpty) return;
+    hideFields();
+    final counts =
+        attachmentSectionCounts(
+          doc.attachments,
+          doc.attachmentSections,
+          doc.attachmentSectionById,
+        )..removeWhere(
+          (section, _) =>
+              selected.every((id) => doc.attachmentSectionById[id] == section),
+        );
+    final destination = await pickAttachmentSection(
+      context,
+      'Move ${fileCount(selected.length)} to Section',
+      counts,
+      allowNewSection: true,
+    );
+    if (!mounted || destination == null) return;
+    if (destination.create) {
+      final name = await promptAttachmentSectionName(
+        context,
+        _document?.attachmentSections ?? doc.attachmentSections,
+      );
+      if (mounted && name != null) {
+        await _moveAttachments(selected, name, createSection: true);
+      }
+    } else {
+      await _moveAttachments(selected, destination.name);
+    }
+  }
+
+  Future<void> _moveAttachments(
+    Iterable<String> ids,
+    String? destination, {
+    bool createSection = false,
+  }) async {
+    final doc = _document;
+    if (doc == null || _working) return;
+    final sections = doc.attachmentSections.toList();
+    if (createSection && destination != null) {
+      if (sections.any(
+        (name) => name.toLowerCase() == destination.toLowerCase(),
+      )) {
+        setState(
+          () => _sectionError = 'A section with that name already exists.',
+        );
+        return;
+      }
+      sections.add(destination);
+    } else if (destination != null && !sections.contains(destination)) {
+      setState(() => _sectionError = 'That section is no longer available.');
+      return;
+    }
+    final available = doc.attachments.map((file) => file.id).toSet();
+    if (!available.containsAll(ids)) {
+      setState(
+        () => _sectionError =
+            'Some files are no longer available. Review your selection.',
+      );
+      return;
+    }
+    final previous = {
+      for (final id in ids)
+        if (doc.attachmentSectionById[id] != destination)
+          id: doc.attachmentSectionById[id],
+    };
+    if (previous.isEmpty) return;
+    final assignments = Map.of(doc.attachmentSectionById);
+    for (final id in previous.keys) {
+      if (destination == null) {
+        assignments.remove(id);
+      } else {
+        assignments[id] = destination;
+      }
+    }
+    await _saveSectionChange(
+      doc.withAttachmentSections(sections, assignments),
+      () {
+        _lastSectionMove = (
+          previous: previous,
+          destination: destination,
+          createdSection: createSection,
+        );
+        _selectedAttachments.removeAll(ids);
+        _selectingAttachments = _selectedAttachments.isNotEmpty;
+      },
+    );
+  }
+
+  Future<void> _undoSectionMove(_SectionMove move) async {
+    final doc = _document;
+    if (doc == null || _working) return;
+    final available = doc.attachments.map((file) => file.id).toSet();
+    final sections = doc.attachmentSections.toList();
+    final assignments = Map.of(doc.attachmentSectionById);
+    for (final entry in move.previous.entries) {
+      final previous = entry.value;
+      if (!available.contains(entry.key) ||
+          assignments[entry.key] != move.destination ||
+          (previous != null && !sections.contains(previous))) {
+        setState(() {
+          _lastSectionMove = null;
+          _sectionError = 'These files or sections changed. The move can no longer be undone.';
+        });
+        return;
+      }
+      if (previous == null) {
+        assignments.remove(entry.key);
+      } else {
+        assignments[entry.key] = previous;
+      }
+    }
+    if (move.createdSection && !assignments.containsValue(move.destination)) {
+      sections.remove(move.destination);
+    }
+    await _saveSectionChange(
+      doc.withAttachmentSections(sections, assignments),
+      () => _lastSectionMove = null,
+    );
+  }
+
+  Future<void> _saveSectionChange(VaultDocument update, VoidCallback onSaved) =>
+      act(() async {
+        setState(() {
+          _sectionError = null;
+          _savingSections = true;
+        });
+        try {
+          await driver.save(update);
+          if (mounted && driver.stage == VaultStage.open) setState(onSaved);
+        } on VaultException catch (error) {
+          if (!mounted) return;
+          if (error.code == 'revision_conflict') {
+            setState(
+              () => _sectionError =
+                  'This document changed. Review the sections and try again.',
+            );
+            try {
+              await driver.refresh();
+            } on VaultException catch (refreshError) {
+              if (mounted) setState(() => _sectionError = refreshError.message);
+            }
+          } else {
+            setState(() => _sectionError = error.message);
+          }
+        } finally {
+          if (mounted) setState(() => _savingSections = false);
+        }
+      });
+
+  Widget _attachmentDragHandle(
+    Attachment file,
+    Set<String> selected,
+    Palette p,
+  ) {
+    final ids = selected.contains(file.id) ? selected.toList() : [file.id];
+    void finishDrag() {
+      if (mounted) setState(() => _draggingAttachments = false);
+    }
+
+    return Draggable<List<String>>(
+      data: ids,
+      allowedButtonsFilter: (buttons) => buttons == kPrimaryButton,
+      hitTestBehavior: HitTestBehavior.opaque,
+      maxSimultaneousDrags: _working || _draggingAttachments ? 0 : 1,
+      dragAnchorStrategy: pointerDragAnchorStrategy,
+      onDragStarted: () => setState(() => _draggingAttachments = true),
+      onDragCompleted: finishDrag,
+      onDraggableCanceled: (_, _) => finishDrag(),
+      feedback: Transform.translate(
+        offset: const Offset(12, 12),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: p.blueTint,
+            border: Border.all(color: p.separator),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Text(
+              fileCount(ids.length),
+              style: TextStyle(color: p.label, fontSize: 14),
+            ),
+          ),
+        ),
+      ),
+      child: MouseRegion(
+        cursor: _working ? MouseCursor.defer : SystemMouseCursors.grab,
+        child: SizedBox.square(
+          dimension: 36,
+          child: Icon(
+            CupertinoIcons.line_horizontal_3,
+            size: 16,
+            color: p.secondary,
+            semanticLabel: 'Drag ${file.label}',
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _sectionDropTarget(
+    VaultDocument doc,
+    String? section,
+    Widget child, {
+    bool chip = false,
+  }) {
+    final p = Palette(context);
+    return DragTarget<List<String>>(
+      onWillAcceptWithDetails: (details) =>
+          !_working &&
+          details.data.any((id) => doc.attachmentSectionById[id] != section),
+      onAcceptWithDetails: (details) => _moveAttachments(details.data, section),
+      builder: (context, candidates, _) => DecoratedBox(
+        decoration: BoxDecoration(
+          color: candidates.isNotEmpty
+              ? p.blueTint
+              : chip
+              ? p.listBackground
+              : null,
+          borderRadius: BorderRadius.circular(8),
+          border: chip || candidates.isNotEmpty
+              ? Border.all(color: candidates.isNotEmpty ? p.blue : p.separator)
+              : null,
+        ),
+        child: child,
+      ),
+    );
+  }
+
+  Widget? _attachmentMoveBar(VaultDocument doc, Palette p) {
+    final move = _lastSectionMove;
+    final error = _sectionError;
+    if (!_draggingAttachments &&
+        !_selectingAttachments &&
+        !_savingSections &&
+        move == null &&
+        error == null) {
+      return null;
+    }
+
+    final selected = _selectedIn(doc);
+    final content = _draggingAttachments
+        ? Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              const Text('Drop files into a section'),
+              for (final section in [...doc.attachmentSections, null])
+                _sectionDropTarget(
+                  doc,
+                  section,
+                  Padding(
+                    key: ValueKey(('sectionDrop', section)),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 9,
+                    ),
+                    child: Text(section ?? 'Unfiled'),
+                  ),
+                  chip: true,
+                ),
+            ],
+          )
+        : Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              if (error != null) ErrorText(error),
+              if (_savingSections)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: const Text('Saving sections…'),
+                  ),
+                )
+              else if (_selectingAttachments) ...[
+                Semantics(
+                  liveRegion: true,
+                  child: Text('${selected.length} selected'),
+                ),
+                CupertinoButton(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: const Size(0, 44),
+                  onPressed: _working ? null : _cancelAttachmentSelection,
+                  child: const Text('Cancel'),
+                ),
+                CupertinoButton.filled(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  minimumSize: const Size(0, 44),
+                  onPressed: _working || selected.isEmpty
+                      ? null
+                      : () => _pickSectionForSelection(doc),
+                  child: const Text('Move to Section'),
+                ),
+              ] else ...[
+                if (move != null) ...[
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      'Moved ${fileCount(move.previous.length)} to ${move.destination ?? 'Unfiled'}',
+                    ),
+                  ),
+                  CupertinoButton(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: const Size(0, 44),
+                    onPressed: _working ? null : () => _undoSectionMove(move),
+                    child: const Text('Undo'),
+                  ),
+                ],
+                CupertinoButton(
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size.square(44),
+                  onPressed: _working
+                      ? null
+                      : () => setState(() {
+                          _lastSectionMove = null;
+                          _sectionError = null;
+                        }),
+                  child: const Icon(
+                    CupertinoIcons.xmark,
+                    size: 16,
+                    semanticLabel: 'Dismiss move message',
+                  ),
+                ),
+              ],
+            ],
+          );
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: p.surface,
+        border: Border(top: BorderSide(color: p.separator)),
+      ),
+      child: ReadableWidth(
+        maxWidth: 1040,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * .32,
+          ),
+          child: SingleChildScrollView(
+            primary: false,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: DefaultTextStyle.merge(
+              style: TextStyle(fontSize: 15, color: p.label),
+              child: content,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _attachmentControls(
     VaultDocument doc,
     Set<_FileFilter> fileTypes,
@@ -1013,14 +1409,17 @@ class _DocumentDetailsState extends State<DocumentDetails>
     Map<String?, List<Attachment>> groups, {
     required bool desktop,
   }) {
-    if (desktop && fileTypes.length < 2) return const SizedBox.shrink();
+    final canSelect = !_selectingAttachments && doc.attachments.isNotEmpty;
+    if (desktop && fileTypes.length < 2 && !canSelect) {
+      return const SizedBox.shrink();
+    }
     final p = Palette(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Group(
         color: desktop ? p.documentBackground : null,
         children: [
-          if (fileTypes.length > 1)
+          if (fileTypes.length > 1 || canSelect)
             Padding(
               padding: desktop ? EdgeInsets.zero : const EdgeInsets.all(8),
               child: Align(
@@ -1029,8 +1428,26 @@ class _DocumentDetailsState extends State<DocumentDetails>
                   spacing: 6,
                   runSpacing: 6,
                   children: [
+                    if (canSelect)
+                      CupertinoButton(
+                        minimumSize: Size(0, desktop ? 34 : 44),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
+                        onPressed: _working
+                            ? null
+                            : () => setState(() {
+                                _sectionError = null;
+                                _selectingAttachments = true;
+                              }),
+                        child: _attachmentControlLabel(
+                          'Select Files',
+                          CupertinoIcons.check_mark_circled,
+                        ),
+                      ),
                     for (final type in _FileFilter.values)
-                      if (fileTypes.contains(type))
+                      if (fileTypes.length > 1 && fileTypes.contains(type))
                         Semantics(
                           selected: filter == type,
                           child: CupertinoButton(
@@ -1517,83 +1934,105 @@ class _DocumentDetailsState extends State<DocumentDetails>
     _FileFilter? filter,
     Map<String?, List<Attachment>> groups, {
     required bool desktop,
-  }) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      _sectionHeader(
-        'Attachments',
-        p,
-        desktop: desktop,
-        actions: _attachmentActions(doc, groups, p, desktop: desktop),
-      ),
-      if (desktop) const SizedBox(height: 8),
-      if (_error case final message?) ErrorText(message),
-      if (_working)
-        const Padding(
-          padding: EdgeInsets.only(bottom: 8),
-          child: CupertinoActivityIndicator(),
+  }) {
+    final selected = _selectedIn(doc);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _sectionHeader(
+          'Attachments',
+          p,
+          desktop: desktop,
+          actions: _attachmentActions(doc, groups, p, desktop: desktop),
         ),
-      _attachmentControls(doc, fileTypes, filter, groups, desktop: desktop),
-      if (groups.isEmpty)
-        Group(
-          color: desktop ? p.listBackground : null,
-          children: const [
-            Notice(
-              'No attachments yet',
-              'Use Add to choose a file.',
-              icon: CupertinoIcons.paperclip,
-            ),
-          ],
-        ),
-      for (final entry in groups.entries) ...[
-        if (doc.attachmentSections.isNotEmpty)
-          Padding(
-            key: _sectionAnchors.putIfAbsent(entry.key, GlobalKey.new),
-            padding: const EdgeInsets.fromLTRB(6, 12, 6, 6),
-            child: SectionTitle(entry.key ?? 'Unfiled'),
+        if (desktop) const SizedBox(height: 8),
+        if (_error case final message?) ErrorText(message),
+        if (_working)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 8),
+            child: CupertinoActivityIndicator(),
           ),
-        Group(
-          color: desktop ? p.listBackground : null,
-          indent: desktop ? 63 : 65,
-          children: [
-            if (entry.value.isEmpty)
-              VaultRow(
-                title: filter == null
-                    ? 'No attachments in this section'
-                    : 'No matching attachments',
-                compact: desktop,
+        _attachmentControls(doc, fileTypes, filter, groups, desktop: desktop),
+        if (groups.isEmpty)
+          Group(
+            color: desktop ? p.listBackground : null,
+            children: const [
+              Notice(
+                'No attachments yet',
+                'Use Add to choose a file.',
+                icon: CupertinoIcons.paperclip,
               ),
-            for (final attachment in entry.value)
-              AttachmentActionRow(
-                key:
-                    widget.location?.rows.putIfAbsent(
-                      attachment.id,
-                      GlobalKey.new,
-                    ) ??
-                    ValueKey(attachment.id),
-                driver: driver,
-                document: doc,
-                attachment: attachment,
-                enabled: !_working,
-                compact: desktop,
-                onView: () => openAttachment(doc, attachment),
-              ),
-          ],
-        ),
+            ],
+          ),
+        for (final entry in groups.entries) ...[
+          if (doc.attachmentSections.isNotEmpty)
+            Padding(
+              key: _sectionAnchors.putIfAbsent(entry.key, GlobalKey.new),
+              padding: const EdgeInsets.fromLTRB(6, 12, 6, 6),
+              child: _supportsAttachmentDrag
+                  ? _sectionDropTarget(
+                      doc,
+                      entry.key,
+                      SectionTitle(entry.key ?? 'Unfiled'),
+                    )
+                  : SectionTitle(entry.key ?? 'Unfiled'),
+            ),
+          Group(
+            color: desktop ? p.listBackground : null,
+            indent: desktop ? 63 : 65,
+            children: [
+              if (entry.value.isEmpty)
+                VaultRow(
+                  title: filter == null
+                      ? 'No attachments in this section'
+                      : 'No matching attachments',
+                  compact: desktop,
+                ),
+              for (final attachment in entry.value)
+                AttachmentActionRow(
+                  key:
+                      widget.location?.rows.putIfAbsent(
+                        attachment.id,
+                        GlobalKey.new,
+                      ) ??
+                      ValueKey(attachment.id),
+                  driver: driver,
+                  document: doc,
+                  attachment: attachment,
+                  enabled: !_working,
+                  compact: desktop,
+                  selected: _selectingAttachments
+                      ? selected.contains(attachment.id)
+                      : null,
+                  onSelect: () => setState(() {
+                    if (!_selectedAttachments.remove(attachment.id)) {
+                      _selectedAttachments.add(attachment.id);
+                    }
+                  }),
+                  dragHandle:
+                      _supportsAttachmentDrag &&
+                          doc.attachmentSections.isNotEmpty
+                      ? _attachmentDragHandle(attachment, selected, p)
+                      : null,
+                  onView: () => openAttachment(doc, attachment),
+                ),
+            ],
+          ),
+        ],
+        if (!desktop) ...[
+          const SizedBox(height: 16),
+          CupertinoButton(
+            onPressed: _working ? null : () => _editProperties(doc),
+            child: const Text('Edit Properties'),
+          ),
+          CupertinoButton(
+            onPressed: _working ? null : () => deleteDocument(doc),
+            child: Text('Delete Document', style: TextStyle(color: p.danger)),
+          ),
+        ],
       ],
-      if (!desktop) ...[
-        const SizedBox(height: 16),
-        CupertinoButton(
-          onPressed: _working ? null : () => _editProperties(doc),
-          child: const Text('Edit Properties'),
-        ),
-        CupertinoButton(
-          onPressed: _working ? null : () => deleteDocument(doc),
-          child: Text('Delete Document', style: TextStyle(color: p.danger)),
-        ),
-      ],
-    ],
-  );
+    );
+  }
 
   Widget _desktopSections(Widget details, Widget attachments) => LayoutBuilder(
     builder: (context, constraints) {
@@ -1619,9 +2058,7 @@ class _DocumentDetailsState extends State<DocumentDetails>
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: driver,
     builder: (context, _) {
-      final doc = driver.documents
-          .where((d) => d.id == widget.documentId)
-          .firstOrNull;
+      final doc = _document;
       final p = Palette(context);
       final desktop = widget.onClose != null;
       final fileTypes = {
@@ -1744,6 +2181,7 @@ class _DocumentDetailsState extends State<DocumentDetails>
                         ],
                       ),
                     ),
+                    ?_attachmentMoveBar(doc, p),
                   ],
                 ),
         ),

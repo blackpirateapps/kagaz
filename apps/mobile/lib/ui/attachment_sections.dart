@@ -5,12 +5,46 @@ import '../vault/models.dart';
 import 'anchored_menu.dart';
 import 'design.dart';
 
-Future<({String? name})?> pickAttachmentSection(
+typedef AttachmentSectionChoice = ({String? name, bool create});
+
+Map<String?, int> attachmentSectionCounts(
+  Iterable<Attachment> attachments,
+  List<String> sections,
+  Map<String, String> assignments,
+) {
+  final counts = <String?, int>{
+    for (final section in sections) section: 0,
+    null: 0,
+  };
+  for (final file in attachments) {
+    final section = assignments[file.id];
+    counts.update(counts.containsKey(section) ? section : null, (n) => n + 1);
+  }
+  return counts;
+}
+
+Future<String?> promptAttachmentSectionName(
+  BuildContext context,
+  Iterable<String> sections, {
+  String? previous,
+}) => showCupertinoDialog<String>(
+  context: context,
+  builder: (_) => _SectionNameDialog(
+    previous: previous,
+    usedNames: {
+      'unfiled',
+      for (final name in sections)
+        if (name != previous) name.toLowerCase(),
+    },
+  ),
+);
+
+Future<AttachmentSectionChoice?> pickAttachmentSection(
   BuildContext context,
   String title,
   Map<String?, int> counts, {
-  ({String? name})? current,
-}) => showVaultPopup<({String? name})>(
+  bool allowNewSection = false,
+}) => showVaultPopup<AttachmentSectionChoice>(
   context: context,
   semanticsDismissible: true,
   builder: (context) {
@@ -20,38 +54,37 @@ Future<({String? name})?> pickAttachmentSection(
       actions: [
         for (final entry in counts.entries)
           CupertinoActionSheetAction(
-            onPressed: () => Navigator.pop(context, (name: entry.key)),
-            child: Semantics(
-              selected: current == null ? null : current.name == entry.key,
-              child: Row(
-                children: [
-                  Icon(
-                    entry.key == null
-                        ? CupertinoIcons.tray
-                        : CupertinoIcons.folder,
-                    color: p.blue,
-                    size: 20,
+            onPressed: () =>
+                Navigator.pop(context, (name: entry.key, create: false)),
+            child: Row(
+              children: [
+                Icon(
+                  entry.key == null
+                      ? CupertinoIcons.tray
+                      : CupertinoIcons.folder,
+                  color: p.blue,
+                  size: 20,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(entry.key ?? 'Unfiled'),
+                      Text(
+                        fileCount(entry.value),
+                        style: TextStyle(fontSize: 14, color: p.secondary),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(entry.key ?? 'Unfiled'),
-                        Text(
-                          fileCount(entry.value),
-                          style: TextStyle(fontSize: 14, color: p.secondary),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (current != null && current.name == entry.key) ...[
-                    const SizedBox(width: 8),
-                    Icon(CupertinoIcons.checkmark, color: p.blue, size: 18),
-                  ],
-                ],
-              ),
+                ),
+              ],
             ),
+          ),
+        if (allowNewSection)
+          CupertinoActionSheetAction(
+            onPressed: () => Navigator.pop(context, (name: null, create: true)),
+            child: const Text('New Section…'),
           ),
       ],
       cancelButton: CupertinoActionSheetAction(
@@ -85,30 +118,11 @@ class _AttachmentSectionsPageState extends State<AttachmentSectionsPage> {
   bool _conflict = false;
   String? _error;
 
-  Map<String?, int> get _fileCounts {
-    final counts = <String?, int>{
-      null: 0,
-      for (final name in _sections) name: 0,
-    };
-    for (final file in widget.document.attachments) {
-      final section = _assignments[file.id];
-      counts.update(counts.containsKey(section) ? section : null, (n) => n + 1);
-    }
-    return counts;
-  }
-
   Future<void> _nameSection([String? previous]) async {
-    final name = await showCupertinoDialog<String>(
-      context: context,
-      builder: (_) => _SectionNameDialog(
-        previous: previous,
-        usedNames: {
-          'unfiled',
-          ..._sections
-              .where((name) => name != previous)
-              .map((name) => name.toLowerCase()),
-        },
-      ),
+    final name = await promptAttachmentSectionName(
+      context,
+      _sections,
+      previous: previous,
     );
     if (!mounted || name == null || name == previous) return;
     setState(() {
@@ -163,23 +177,6 @@ class _AttachmentSectionsPageState extends State<AttachmentSectionsPage> {
     });
   }
 
-  Future<void> _move(Attachment file) async {
-    final target = await pickAttachmentSection(
-      context,
-      'Move ${file.label}',
-      _fileCounts,
-      current: (name: _assignments[file.id]),
-    );
-    if (!mounted || target == null) return;
-    setState(() {
-      if (target.name case final name?) {
-        _assignments[file.id] = name;
-      } else {
-        _assignments.remove(file.id);
-      }
-    });
-  }
-
   Future<void> _save() async {
     final doc = widget.document;
     setState(() {
@@ -188,21 +185,7 @@ class _AttachmentSectionsPageState extends State<AttachmentSectionsPage> {
     });
     try {
       await widget.driver.save(
-        VaultDocument(
-          id: doc.id,
-          title: doc.title,
-          category: doc.category,
-          style: doc.style,
-          icon: doc.icon,
-          fields: doc.fields,
-          tags: doc.tags,
-          notes: doc.notes,
-          order: doc.order,
-          attachments: doc.attachments,
-          attachmentSections: List.of(_sections),
-          attachmentSectionById: Map.of(_assignments),
-          revision: doc.revision,
-        ),
+        doc.withAttachmentSections(List.of(_sections), Map.of(_assignments)),
       );
       if (mounted && widget.driver.stage == VaultStage.open) {
         Navigator.pop(context);
@@ -223,7 +206,11 @@ class _AttachmentSectionsPageState extends State<AttachmentSectionsPage> {
   @override
   Widget build(BuildContext context) {
     final p = Palette(context);
-    final counts = _fileCounts;
+    final counts = attachmentSectionCounts(
+      widget.document.attachments,
+      _sections,
+      _assignments,
+    );
     final editable = !_saving && !_conflict;
     return CupertinoPageScaffold(
       backgroundColor: p.canvas,
@@ -290,28 +277,6 @@ class _AttachmentSectionsPageState extends State<AttachmentSectionsPage> {
                   ),
                 ],
               ),
-              if (_sections.isNotEmpty &&
-                  widget.document.attachments.isNotEmpty) ...[
-                const SizedBox(height: 22),
-                const SectionTitle('Assign Attachments'),
-                const SizedBox(height: 8),
-                Group(
-                  indent: 48,
-                  children: [
-                    for (final file in widget.document.attachments)
-                      VaultRow(
-                        title: file.label,
-                        subtitle: _assignments[file.id] ?? 'Unfiled',
-                        leading: Icon(switch (file.kind) {
-                          FileKind.pdf => CupertinoIcons.doc_text,
-                          FileKind.other => CupertinoIcons.doc,
-                          _ => CupertinoIcons.photo,
-                        }, color: p.secondary),
-                        onTap: editable ? () => _move(file) : null,
-                      ),
-                  ],
-                ),
-              ],
             ],
           ),
         ),

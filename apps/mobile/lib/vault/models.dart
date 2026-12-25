@@ -256,6 +256,25 @@ class VaultDocument {
   final Map<String, String> attachmentSectionById;
   final int revision;
 
+  VaultDocument withAttachmentSections(
+    List<String> sections,
+    Map<String, String> assignments,
+  ) => VaultDocument(
+    id: id,
+    title: title,
+    category: category,
+    style: style,
+    icon: icon,
+    fields: fields,
+    tags: tags,
+    notes: notes,
+    attachments: attachments,
+    order: order,
+    attachmentSections: sections,
+    attachmentSectionById: assignments,
+    revision: revision,
+  );
+
   Map<String, Object> content() => {
     'title': title,
     'category': category.name,

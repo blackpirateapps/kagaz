@@ -131,7 +131,7 @@ Verify copying into another app and uploading a JPEG and a PNG from the Android 
 
 ## Attachment sections
 
-- **Details → Manage Sections** creates and renames sections, assigns attachments, and removes sections. Removing a section moves its files to Unfiled. **Jump to Section** scrolls to a section within Details.
+- **Manage Sections** creates, renames, and removes sections. Removing a section moves its files to Unfiled. **Jump to Section** scrolls to a section within Details.
 - Section names and assignments live in encrypted document details and use the document revision check. Older documents open with their flat attachment list. Details editing, property changes, reordering, and Inbox organization preserve sections.
 - The Flutter widget test passed for creating a section, assigning a file, and jumping to it. Verify section navigation on signed devices.
 
@@ -187,3 +187,9 @@ All 47 mobile tests passed with Flutter 3.50.3. Flutter analysis reported inform
 - Desktop Vault uses a narrower sidebar with Lock at the bottom, a compact scrolling document list with a fixed search toolbar, and a document header that keeps Edit visible. Attachments get the wider column beside Details when the window has room. The sections stack in narrower windows and at larger text sizes. Document properties and deletion are in Document actions. Section management, jumping, and reordering are in Attachment options. [Apple sidebars](https://developer.apple.com/design/human-interface-guidelines/sidebars) · [Split views](https://developer.apple.com/design/human-interface-guidelines/split-views) · [Toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars) · [Layout](https://developer.apple.com/design/human-interface-guidelines/layout)
 - All 57 Flutter tests passed on 3.50.3. The desktop test covers fixed search while scrolling, action menus, the 1920-pixel window, 2× text, keyboard navigation, and draft preservation when resizing. Reviewed light and dark screenshots using synthetic data. Flutter analysis completed with informational lints.
 - Linux releases use the bundle from [Build Linux desktop](.github/workflows/build-linux.yml). An unlocked production vault still needs a visual check on the installed build.
+
+## Move attachments from the document
+
+- In **Attachments**, choose **Select Files**, tap the files, then choose **Move to Section**. Pick a section, choose **Unfiled**, or create a section as part of the move. On desktop, drag a file by its handle to a section heading or to a destination in the drop bar. Dragging a selected file moves the selection.
+- A move saves the changed assignments in one revision-checked update. **Undo** restores the affected files and removes a section created by the move if it is still empty. Undo preserves unrelated assignments and checks that the affected files still belong to the destination.
+- All 59 Flutter tests passed on 3.50.3. Focused tests cover a failed save and retry, scoped Undo, section creation at 320 × 600 with 2× text, and desktop pointer drag of multiple files. Reviewed phone and desktop screenshots with synthetic data. Signed Android and installed Linux acceptance with an unlocked test vault remain to be checked.

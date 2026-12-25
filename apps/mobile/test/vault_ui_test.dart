@@ -838,7 +838,9 @@ void main() {
     expect(find.text('Spreadsheet'), findsOneWidget);
   });
 
-  testWidgets('create a section, assign an attachment, and jump to it', (tester) async {
+  testWidgets('select and move files on mobile with scoped undo', (
+    tester,
+  ) async {
     final vault = _SyntheticVault();
     await _show(tester, vault);
     await _tapText(tester, 'Aadhaar Card');
@@ -847,23 +849,162 @@ void main() {
     await tester.enterText(find.byType(CupertinoTextField), 'Certificate');
     await tester.pumpAndSettle();
     await _tapText(tester, 'Done');
-    await _tapText(tester, 'e-Aadhaar');
-    await tester.tap(find.descendant(
-      of: find.byType(CupertinoActionSheet),
-      matching: find.text('Certificate'),
-    ));
-    await tester.pumpAndSettle();
+    expect(find.text('Assign Attachments'), findsNothing);
     await _tapText(tester, 'Save');
-    expect(vault.documents.first.attachmentSectionById, {'1': 'Certificate'});
-    await _tapText(tester, 'Jump to Section');
-    await tester.tap(find.descendant(
-      of: find.byType(CupertinoActionSheet),
-      matching: find.text('Certificate'),
-    ));
+
+    await _tapText(tester, 'Select Files');
+    await tester.ensureVisible(find.text('e-Aadhaar'));
     await tester.pumpAndSettle();
-    expect(find.text('e-Aadhaar').hitTestable(), findsOneWidget);
+    await _tapText(tester, 'e-Aadhaar');
+    final scan = find.text('Front scan');
+    await tester.ensureVisible(scan);
+    await tester.pumpAndSettle();
+    await _tapText(tester, 'Front scan');
+    expect(find.text('2 selected'), findsOneWidget);
+
+    Future<void> chooseCertificate() async {
+      await _tapText(tester, 'Move to Section');
+      await tester.tap(
+        find.descendant(
+          of: find.byType(CupertinoActionSheet),
+          matching: find.text('Certificate'),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    vault.nextSaveError = const VaultException('Reconnect and try again.');
+    await chooseCertificate();
+    expect(vault.documents.first.attachmentSectionById, isEmpty);
+    expect(find.text('2 selected'), findsOneWidget);
+    expect(find.text('Reconnect and try again.'), findsOneWidget);
+    await chooseCertificate();
+    expect(vault.documents.first.attachmentSectionById, {
+      '1': 'Certificate',
+      '2': 'Certificate',
+    });
+    expect(find.text('Moved 2 files to Certificate'), findsOneWidget);
+
+    final doc = vault.documents.first;
+    await vault.save(
+      doc.withAttachmentSections(doc.attachmentSections, {
+        ...doc.attachmentSectionById,
+        '3': 'Certificate',
+      }),
+    );
+    await tester.pumpAndSettle();
+    await _tapText(tester, 'Undo');
+    expect(vault.documents.first.attachmentSectionById, {'3': 'Certificate'});
+    expect(find.text('Undo'), findsNothing);
+
+    await tester.ensureVisible(find.text('Jump to Section'));
+    await tester.pumpAndSettle();
+    await _tapText(tester, 'Jump to Section');
+    await tester.tap(
+      find.descendant(
+        of: find.byType(CupertinoActionSheet),
+        matching: find.text('Certificate'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Back scan').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('create a section while moving and undo on a narrow phone', (
+    tester,
+  ) async {
+    final vault = _SyntheticVault();
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await _show(tester, vault, size: const Size(320, 600));
+    await tester.scrollUntilVisible(
+      find.text('Aadhaar Card'),
+      120,
+      scrollable: find.descendant(
+        of: find.byKey(const Key('vault-scroll')),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Scrollable &&
+              widget.axisDirection == AxisDirection.down,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> tapVisible(String label) async {
+      await tester.ensureVisible(find.text(label).last);
+      await tester.pumpAndSettle();
+      await _tapText(tester, label);
+    }
+
+    await tapVisible('Aadhaar Card');
+    await tapVisible('Select Files');
+    await tapVisible('e-Aadhaar');
+    await _capture(tester, 'mobile-attachment-selection');
+    await tapVisible('Move to Section');
+    await tapVisible('New Section…');
+    await tester.enterText(find.byType(CupertinoTextField), 'Receipts');
+    await tester.pumpAndSettle();
+    await _tapText(tester, 'Done');
+    expect(vault.documents.first.attachmentSections, ['Receipts']);
+    expect(vault.documents.first.attachmentSectionById, {'1': 'Receipts'});
+    await tapVisible('Undo');
+    expect(vault.documents.first.attachmentSections, isEmpty);
+    expect(vault.documents.first.attachmentSectionById, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'desktop dragging moves the selected attachments and undo restores their sections',
+    (tester) async {
+      final vault = _SyntheticVault();
+      final doc = vault.documents.first;
+      await vault.save(
+        doc.withAttachmentSections(
+          ['Originals', 'Certificate'],
+          {'1': 'Originals'},
+        ),
+      );
+      await _show(tester, vault, size: const Size(1440, 900));
+      await _tapText(tester, 'Aadhaar Card');
+      await _tapText(tester, 'Select Files');
+      await _tapText(tester, 'e-Aadhaar');
+      await _tapText(tester, 'Front scan');
+
+      final handle = find.ancestor(
+        of: find.bySemanticsLabel('Drag e-Aadhaar'),
+        matching: find.byType(Draggable<List<String>>),
+      );
+      expect(handle.hitTestable(), findsOneWidget);
+      final position = tester.getCenter(handle);
+      final gesture = await tester.createGesture(
+        kind: ui.PointerDeviceKind.mouse,
+      );
+      await gesture.addPointer(location: position);
+      await gesture.down(position);
+      await gesture.moveBy(const Offset(-45, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('Drop files into a section'), findsOneWidget);
+      await _capture(tester, 'desktop-attachment-drop');
+      final target = find.byKey(
+        const ValueKey<(String, String?)>(('sectionDrop', 'Certificate')),
+      );
+      await gesture.moveTo(tester.getCenter(target));
+      await tester.pumpAndSettle();
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      expect(vault.documents.first.attachmentSectionById, {
+        '1': 'Certificate',
+        '2': 'Certificate',
+      });
+      await _tapText(tester, 'Undo');
+      expect(vault.documents.first.attachmentSectionById, {'1': 'Originals'});
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.linux}),
+  );
 
   testWidgets('sort changes order and attachment filters combine with search', (tester) async {
     final vault = _SyntheticVault().._docs.add(const VaultDocument(
