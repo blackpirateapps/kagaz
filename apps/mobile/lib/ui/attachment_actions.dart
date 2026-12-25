@@ -33,6 +33,7 @@ class AttachmentActionRow extends StatefulWidget {
     required this.attachment,
     required this.onView,
     this.enabled = true,
+    this.compact = false,
   });
 
   final VaultDriver driver;
@@ -40,6 +41,7 @@ class AttachmentActionRow extends StatefulWidget {
   final Attachment attachment;
   final VoidCallback onView;
   final bool enabled;
+  final bool compact;
 
   @override
   State<AttachmentActionRow> createState() => _AttachmentActionRowState();
@@ -154,6 +156,7 @@ class _AttachmentActionRowState extends State<AttachmentActionRow> {
   @override
   Widget build(BuildContext context) {
     final attachment = widget.attachment;
+    final controlSize = widget.compact ? 36.0 : 48.0;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -167,6 +170,8 @@ class _AttachmentActionRowState extends State<AttachmentActionRow> {
                 child: VaultRow(
                   title: attachment.label,
                   subtitle: attachment.subtitle,
+                  compact: widget.compact,
+                  titleSize: widget.compact ? 15 : 17,
                   padding: 6,
                   leading: AttachmentThumbnail(
                     key: ValueKey(attachment.id),
@@ -180,8 +185,10 @@ class _AttachmentActionRowState extends State<AttachmentActionRow> {
               ),
             ),
             if (_busy)
-              const SizedBox(
-                width: 48, height: 48, child: CupertinoActivityIndicator(),
+              SizedBox(
+                width: controlSize,
+                height: controlSize,
+                child: const CupertinoActivityIndicator(),
               )
             else
               OverflowMenuButton(
@@ -189,6 +196,7 @@ class _AttachmentActionRowState extends State<AttachmentActionRow> {
                 enabled: _enabled,
                 groups: _groups,
                 onSelected: _run,
+                compact: widget.compact,
               ),
             const SizedBox(width: 4),
           ],

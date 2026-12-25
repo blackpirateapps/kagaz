@@ -15,6 +15,9 @@ class Palette {
       secondary = resolve(context, _secondary),
       separator = resolve(context, _separator),
       chevron = resolve(context, CupertinoColors.systemGrey),
+      sidebar = resolve(context, _sidebar),
+      listBackground = resolve(context, _listBackground),
+      documentBackground = resolve(context, _documentBackground),
       danger = resolve(context, _danger),
       dark = CupertinoTheme.brightnessOf(context) == Brightness.dark;
 
@@ -66,6 +69,18 @@ class Palette {
     highContrastColor: Color(0xffa51316),
     darkHighContrastColor: Color(0xffffa09b),
   );
+  static const _sidebar = CupertinoDynamicColor.withBrightness(
+    color: Color(0xffeceef1),
+    darkColor: Color(0xff22252a),
+  );
+  static const _listBackground = CupertinoDynamicColor.withBrightness(
+    color: Color(0xfff7f8fa),
+    darkColor: Color(0xff1a1c20),
+  );
+  static const _documentBackground = CupertinoDynamicColor.withBrightness(
+    color: Color(0xffffffff),
+    darkColor: Color(0xff16181b),
+  );
   static const theme = CupertinoThemeData(primaryColor: _blue);
   final Color canvas,
       surface,
@@ -77,12 +92,64 @@ class Palette {
       secondary,
       separator,
       chevron,
+      sidebar,
+      listBackground,
+      documentBackground,
       danger;
   final bool dark;
 }
 
 const pagePadding = EdgeInsets.symmetric(horizontal: 16);
 const wideWindowWidth = 760.0;
+
+class DesktopToolbarButton extends StatelessWidget {
+  const DesktopToolbarButton(
+    this.label,
+    this.icon,
+    this.onPressed, {
+    super.key,
+    this.active = false,
+  });
+
+  final String label;
+  final IconData icon;
+  final VoidCallback? onPressed;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context);
+    return RawTooltip(
+      semanticsTooltip: null,
+      hoverDelay: const Duration(milliseconds: 500),
+      triggerMode: TooltipTriggerMode.manual,
+      ignorePointer: true,
+      tooltipBuilder: (context, animation) => FadeTransition(
+        opacity: animation,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: p.sidebar,
+            border: Border.all(color: p.separator),
+            borderRadius: BorderRadius.circular(7),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+            child: Text(label, style: TextStyle(fontSize: 12, color: p.label)),
+          ),
+        ),
+      ),
+      child: CupertinoButton(
+        minimumSize: const Size.square(36),
+        borderRadius: BorderRadius.circular(9),
+        padding: EdgeInsets.zero,
+        color: active ? p.blueTint : null,
+        onPressed: onPressed,
+        foregroundColor: active ? p.blue : p.secondary,
+        child: Icon(icon, size: 18, semanticLabel: label),
+      ),
+    );
+  }
+}
 
 class ReadableWidth extends StatelessWidget {
   const ReadableWidth({super.key, this.maxWidth = 720, required this.child});
@@ -174,16 +241,22 @@ Future<T?> showVaultPopup<T>({
 }
 
 class Group extends StatelessWidget {
-  const Group({super.key, required this.children, this.indent = 16});
+  const Group({
+    super.key,
+    required this.children,
+    this.indent = 16,
+    this.color,
+  });
   final List<Widget> children;
   final double indent;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
     final p = Palette(context);
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: p.surface,
+        color: color ?? p.surface,
         borderRadius: BorderRadius.circular(14),
       ),
       child: Column(
@@ -273,12 +346,14 @@ class VaultRow extends StatelessWidget {
     this.padding = 10,
     this.titleSize = 17,
     this.selected,
+    this.compact = false,
   });
   final String title;
   final String? subtitle;
   final Widget? leading, trailing;
   final VoidCallback? onTap;
   final bool? selected;
+  final bool compact;
   final double padding, titleSize;
 
   @override
@@ -296,28 +371,34 @@ class VaultRow extends StatelessWidget {
                 style: TextStyle(
                   fontSize: titleSize,
                   color: p.label,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -.35,
+                  fontWeight: compact ? FontWeight.w600 : FontWeight.w700,
+                  letterSpacing: compact ? -.12 : -.35,
                 ),
               ),
               if (subtitle != null) ...[
                 const SizedBox(height: 2),
                 Text(
                   subtitle!,
-                  style: TextStyle(fontSize: 14, color: p.secondary),
+                  style: TextStyle(
+                    fontSize: compact ? 12 : 14,
+                    color: p.secondary,
+                  ),
                 ),
               ],
             ],
           ),
         ),
-        if (trailing != null || onTap != null) ...[
+        if (trailing != null || (onTap != null && !compact)) ...[
           const SizedBox(width: 8),
           trailing ??
               Icon(CupertinoIcons.chevron_right, size: 16, color: p.chevron),
         ],
       ],
     );
-    final inset = EdgeInsets.symmetric(horizontal: 14, vertical: padding);
+    final inset = EdgeInsets.symmetric(
+      horizontal: compact ? 10 : 14,
+      vertical: padding,
+    );
     if (onTap == null) {
       return ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 44),

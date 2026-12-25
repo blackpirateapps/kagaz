@@ -472,79 +472,123 @@ class _VaultHomeState extends State<_VaultHome> {
 
   Widget _sidebar(BuildContext context, Palette p) => DecoratedBox(
     decoration: BoxDecoration(
-      color: p.tab,
+      color: p.sidebar,
       border: BorderDirectional(end: BorderSide(color: p.separator)),
     ),
     child: SafeArea(
       child: SizedBox(
-        width: 204,
-        child: ListView(
+        width: MediaQuery.textScalerOf(context).scale(16) > 22 ? 204 : 176,
+        child: CustomScrollView(
           primary: false,
-          padding: const EdgeInsets.fromLTRB(12, 20, 12, 12),
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 0, 8, 20),
-              child: Row(
+          slivers: [
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(10, 16, 10, 0),
+              sliver: SliverList.list(
                 children: [
-                  const IconTile(
-                    CupertinoIcons.lock_shield,
-                    TileTone.blue,
-                    size: 34,
-                  ),
-                  const SizedBox(width: 9),
-                  Expanded(
-                    child: Text(
-                      'Kagaz',
-                      style: TextStyle(
-                        fontSize: 21,
-                        fontWeight: FontWeight.w700,
-                        color: p.label,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            for (final (index, icon, selectedIcon, label) in _destinations)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Semantics(
-                  selected: location.tab == index,
-                  child: CupertinoButton(
-                    key: ValueKey('vault-tab-$index'),
-                    borderRadius: BorderRadius.circular(10),
-                    color: location.tab == index ? p.blueTint : null,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
-                    onPressed: () => _switchTab(index),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(9, 0, 8, 18),
                     child: Row(
                       children: [
-                        Icon(
-                          location.tab == index ? selectedIcon : icon,
-                          size: 20,
-                          color: location.tab == index ? p.blue : p.secondary,
+                        const IconTile(
+                          CupertinoIcons.lock_shield,
+                          TileTone.blue,
+                          size: 29,
                         ),
-                        const SizedBox(width: 10),
+                        const SizedBox(width: 9),
                         Expanded(
                           child: Text(
-                            label,
+                            'Kagaz',
                             style: TextStyle(
-                              color: location.tab == index ? p.blue : p.label,
-                              fontWeight: location.tab == index
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
+                              color: p.label,
                             ),
                           ),
                         ),
-                        if (index == 1 && widget.driver.inboxCount > 0)
-                          CountBadge(widget.driver.inboxCount),
+                      ],
+                    ),
+                  ),
+                  for (final (index, icon, selectedIcon, label)
+                      in _destinations)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 3),
+                      child: Semantics(
+                        selected: location.tab == index,
+                        child: CupertinoButton(
+                          key: ValueKey('vault-tab-$index'),
+                          borderRadius: BorderRadius.circular(8),
+                          color: location.tab == index ? p.blueTint : null,
+                          minimumSize: const Size.fromHeight(38),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          onPressed: () => _switchTab(index),
+                          child: Row(
+                            children: [
+                              Icon(
+                                location.tab == index ? selectedIcon : icon,
+                                size: 17,
+                                color: location.tab == index
+                                    ? p.blue
+                                    : p.secondary,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  label,
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    color: location.tab == index
+                                        ? p.blue
+                                        : p.label,
+                                    fontWeight: location.tab == index
+                                        ? FontWeight.w600
+                                        : FontWeight.w400,
+                                  ),
+                                ),
+                              ),
+                              if (index == 1 && widget.driver.inboxCount > 0)
+                                CountBadge(widget.driver.inboxCount),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Align(
+                alignment: AlignmentDirectional.bottomStart,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(15, 16, 12, 14),
+                  child: CupertinoButton(
+                    onPressed: widget.driver.lock,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 8,
+                    ),
+                    minimumSize: const Size(0, 38),
+                    foregroundColor: p.secondary,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(CupertinoIcons.lock, size: 17),
+                        const SizedBox(width: 8),
+                        const Flexible(
+                          child: Text(
+                            'Lock vault',
+                            style: TextStyle(fontSize: 14),
+                          ),
+                        ),
                       ],
                     ),
                   ),
                 ),
               ),
+            ),
           ],
         ),
       ),

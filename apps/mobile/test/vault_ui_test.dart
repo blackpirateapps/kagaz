@@ -625,10 +625,69 @@ void main() {
       expect(find.text('PAN Card').hitTestable(), findsOneWidget);
       expect(find.text('e-Aadhaar').hitTestable(), findsOneWidget);
       expect(
-        tester.getTopLeft(find.text('Details')).dx,
-        lessThan(tester.getTopLeft(find.text('Attachments')).dx),
+        tester.getTopLeft(find.text('Attachments')).dx,
+        lessThan(tester.getTopLeft(find.text('Details')).dx),
+      );
+      expect(
+        tester.getTopLeft(find.text('Attachments')).dy,
+        closeTo(tester.getTopLeft(find.text('Details')).dy, 1),
       );
       await _capture(tester, 'desktop-details');
+      await vault.setAppearance(Appearance.light);
+      await tester.pumpAndSettle();
+      await _capture(tester, 'desktop-details-light');
+      await vault.setAppearance(Appearance.dark);
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Attachment options'));
+      await tester.pumpAndSettle();
+      expect(find.text('Manage Sections').hitTestable(), findsOneWidget);
+      expect(find.text('Reorder Attachments').hitTestable(), findsOneWidget);
+      await tester.tapAt(const Offset(16, 200));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Document actions'));
+      await tester.pumpAndSettle();
+      expect(find.text('Edit Properties').hitTestable(), findsOneWidget);
+      expect(find.text('Delete Document').hitTestable(), findsOneWidget);
+      await tester.tapAt(const Offset(16, 200));
+      await tester.pumpAndSettle();
+
+      tester.view.physicalSize = const Size(1920, 900);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.byKey(const Key('document-details-scroll'))).width,
+        closeTo(1040, 1),
+      );
+
+      tester.view.physicalSize = const Size(1200, 320);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(find.text('Details')).dy,
+        lessThan(tester.getTopLeft(find.text('Attachments')).dy),
+      );
+      final search = find.byType(CupertinoSearchTextField);
+      final searchPosition = tester.getTopLeft(search);
+      final firstTitle = find.text('Application Form');
+      final firstTitlePosition = tester.getTopLeft(firstTitle);
+      await tester.drag(
+        find.byKey(const Key('vault-scroll')),
+        const Offset(0, -180),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(firstTitle).dy, lessThan(firstTitlePosition.dy));
+      expect(tester.getTopLeft(search), searchPosition);
+      expect(search.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      tester.view.physicalSize = const Size(1440, 900);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(find.text('Details')).dy,
+        lessThan(tester.getTopLeft(find.text('Attachments')).dy),
+      );
+      expect(tester.takeException(), isNull);
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+      await tester.pumpAndSettle();
 
       await _tapText(tester, 'Edit');
       await _tapText(tester, 'Add field');

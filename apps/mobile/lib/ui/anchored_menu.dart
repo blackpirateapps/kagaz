@@ -173,6 +173,7 @@ class OverflowMenuButton<T extends Object> extends StatelessWidget {
     required this.onSelected,
     this.enabled = true,
     this.icon = CupertinoIcons.ellipsis,
+    this.compact = false,
   });
 
   final String label;
@@ -180,12 +181,11 @@ class OverflowMenuButton<T extends Object> extends StatelessWidget {
   final ValueChanged<T> onSelected;
   final bool enabled;
   final IconData icon;
+  final bool compact;
 
   @override
-  Widget build(BuildContext context) => CupertinoButton(
-    padding: EdgeInsets.zero,
-    minimumSize: const Size.square(48),
-    onPressed: enabled && groups.any((group) => group.isNotEmpty)
+  Widget build(BuildContext context) {
+    final onPressed = enabled && groups.any((group) => group.isNotEmpty)
         ? () async {
             final result = await showAnchoredMenu(
               context,
@@ -194,9 +194,15 @@ class OverflowMenuButton<T extends Object> extends StatelessWidget {
             );
             if (context.mounted && result != null) onSelected(result);
           }
-        : null,
-    child: Icon(icon, semanticLabel: label),
-  );
+        : null;
+    if (compact) return DesktopToolbarButton(label, icon, onPressed);
+    return CupertinoButton(
+      padding: EdgeInsets.zero,
+      minimumSize: const Size.square(48),
+      onPressed: onPressed,
+      child: Icon(icon, semanticLabel: label),
+    );
+  }
 }
 
 class _MenuLayout extends SingleChildLayoutDelegate {
