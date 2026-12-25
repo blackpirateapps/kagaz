@@ -27,6 +27,7 @@ class _CacheApi extends VaultApi {
   Json? importKey;
   int listReads = 0, inboxReads = 0, keyReads = 0, vaultReads = 0;
   bool offline = false;
+  Future<void>? holdDocuments;
 
   void _checkOnline() {
     if (offline) throw const VaultException('Offline', code: 'network');
@@ -37,6 +38,7 @@ class _CacheApi extends VaultApi {
     _checkOnline();
     if (route == 'documents') {
       listReads++;
+      await holdDocuments;
       yield* Stream.fromIterable(documents.values);
     } else if (documentAttachments[route] case final attachments?) {
       yield* Stream.fromIterable(attachments);
@@ -363,6 +365,39 @@ void main() {
       await _waitForLists(restarted);
       expect(restarted.documents, isEmpty);
       expect(offlineApi.listReads, 0);
+
+      final aad = CryptoContext(account).aad('list-cache', [
+        offlineApi.origin,
+        'documents-v1',
+      ]);
+      final snapshot = crypto.openJson(key, await cache.readAsString(), aad);
+      snapshot['syncedAt'] = 0;
+      await cache.writeAsString(crypto.sealJson(key, snapshot, aad));
+      // A stale, empty vault is still a usable snapshot while sync is pending.
+      final blocked = Completer<void>();
+      offlineApi.holdDocuments = blocked.future;
+      final restored = Completer<void>();
+      void onRestore() {
+        if (restarted.stage == VaultStage.open &&
+            !restarted.restoringLists &&
+            !restored.isCompleted) {
+          restored.complete();
+        }
+      }
+
+      restarted.addListener(onRestore);
+      try {
+        restarted.lock();
+        await restarted.unlock(passphrase);
+        await restored.future.timeout(const Duration(seconds: 5));
+        expect(restarted.loading, isTrue);
+        expect(restarted.documents, isEmpty);
+      } finally {
+        restarted.removeListener(onRestore);
+        blocked.complete();
+      }
+      await _waitForLists(restarted);
+      expect(offlineApi.listReads, 1);
       await restarted.signOut();
       expect(await cache.exists(), isFalse);
     },

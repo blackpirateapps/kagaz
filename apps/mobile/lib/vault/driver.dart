@@ -157,6 +157,7 @@ abstract class VaultDriver extends ChangeNotifier {
   void foreground() {}
   void userActivity() {}
   bool get restoreScreenAfterLock => false;
+  bool get restoringLists => loading || inboxLoading;
   Future<void> refresh();
   Future<void> save(VaultDocument document);
   Future<void> deleteDocument(String id);

@@ -114,8 +114,7 @@ class _KagazAppState extends State<KagazApp> with WidgetsBindingObserver {
     if (_stage == VaultStage.open &&
         _returnTo.isNotEmpty &&
         !_restoring &&
-        !widget.driver.loading &&
-        !widget.driver.inboxLoading) {
+        !widget.driver.restoringLists) {
       _restoring = true;
       final key = _navigation;
       WidgetsBinding.instance.addPostFrameCallback((_) => _restoreScreens(key));

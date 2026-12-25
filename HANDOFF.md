@@ -198,3 +198,8 @@ All 47 mobile tests passed with Flutter 3.50.3. Flutter analysis reported inform
 
 - Passphrase unlock uses the envelope saved in protected storage. Biometric and device screen lock use their saved device keys. Unlock makes no service request and keeps the existing Argon2id settings. If another device just changed the passphrase, **Sync passphrase and retry** fetches the latest envelope when requested.
 - Seven focused Flutter tests passed, including password and device screen lock after an offline restart with no vault API calls. Native device authentication still needs a signed-device check.
+
+## Offline document browsing and periodic sync
+
+- Saved Vault and Inbox metadata can restore the previous screen while a refresh runs in the background. The Vault refreshes stale metadata on reopen and foregrounding, refreshes every five minutes while open in the foreground, and supports pull to refresh.
+- Six focused Flutter tests passed, including restoring encrypted metadata after an offline restart and opening a stale snapshot while the service response is held. Live-account verification on the installed build is pending.

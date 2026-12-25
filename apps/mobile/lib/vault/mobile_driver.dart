@@ -34,6 +34,7 @@ class MobileVault extends VaultDriver {
   PasswordEnvelope? _cachedPassword;
   Future<void>? _documentRequest;
   bool _forceDocumentSync = false;
+  bool _restoringDocuments = false, _restoringInbox = false;
   int _documentChanges = 0;
   VaultRepository? _repository;
   (PasswordEnvelope, String)? _pendingSetup;
@@ -52,10 +53,14 @@ class MobileVault extends VaultDriver {
   bool _screenshotsAllowed = false;
   VaultRepository? _resumedTransfersFor;
   int _generation = 0, _external = 0;
-  Timer? _backgroundTimer, _shareTimer;
+  Timer? _backgroundTimer, _shareTimer, _documentSyncTimer;
+  static const _documentSyncInterval = Duration(minutes: 5);
   late final _inactivity = InactivityLock(_automaticLock);
   @override
   bool restoreScreenAfterLock = false;
+
+  @override
+  bool get restoringLists => _restoringDocuments || _restoringInbox;
 
   bool get _usesIdleLock => device.locksOnInactivity && _stage == VaultStage.open;
 
@@ -171,7 +176,10 @@ class MobileVault extends VaultDriver {
     if (_account != null && supportsAutoImport) {
       unawaited(_activateAutoImport());
     }
-    if (_stage == VaultStage.open) unawaited(refreshInbox());
+    if (_stage == VaultStage.open) {
+      unawaited(refreshInbox());
+      if (!_open.documentsCacheFresh) unawaited(_syncDocuments());
+    }
     unawaited(_refreshScreenLockAvailability());
   }
 
@@ -599,15 +607,21 @@ class MobileVault extends VaultDriver {
     _documents = [];
     _syncError = null;
     _loading = true;
+    _restoringDocuments = true;
+    _restoringInbox = true;
+    _documentSyncTimer?.cancel();
+    _documentSyncTimer = Timer.periodic(_documentSyncInterval, (_) {
+      if (!_background) unawaited(_syncDocuments());
+    });
     notifyListeners();
-    unawaited(_afterUnlock());
+    unawaited(_syncDocuments(restore: true));
     unawaited(_refreshInbox(restore: true));
     if (supportsAutoImport) unawaited(_activateAutoImport());
   }
 
-  Future<void> _afterUnlock() async {
+  Future<void> _syncDocuments({bool restore = false}) async {
     try {
-      await _refreshDocuments(restore: true);
+      if (_repository != null) await _refreshDocuments(restore: restore);
     } on VaultException {
       // Vault displays the sync error with Retry.
     }
@@ -895,6 +909,7 @@ class MobileVault extends VaultDriver {
     restoreScreenAfterLock = restoreScreen ?? _usesIdleLock;
     _inactivity.stop();
     _generation++;
+    _documentSyncTimer?.cancel();
     _backgroundTimer?.cancel();
     _repository?.close();
     _repository = null;
@@ -908,6 +923,8 @@ class MobileVault extends VaultDriver {
     _pendingSetup = null;
     _documents = [];
     _documentRequest = null;
+    _restoringDocuments = false;
+    _restoringInbox = false;
     _forceDocumentSync = false;
     _inbox = [];
     _inboxCount = 0;
@@ -962,6 +979,7 @@ class MobileVault extends VaultDriver {
         if (_repository != repo) return;
         if (cached != null && changes == _documentChanges) {
           _documents = cached;
+          _restoringDocuments = false;
           notifyListeners();
         }
       }
@@ -988,6 +1006,7 @@ class MobileVault extends VaultDriver {
     } finally {
       if (_repository == repo) {
         _documentRequest = null;
+        _restoringDocuments = false;
         _forceDocumentSync = false;
         _loading = false;
         notifyListeners();
@@ -1221,6 +1240,7 @@ class MobileVault extends VaultDriver {
     _inactivity.stop();
     _generation++;
     _backgroundTimer?.cancel();
+    _documentSyncTimer?.cancel();
     _shareTimer?.cancel();
     _repository?.close();
     _setupUnlock?.dispose();
@@ -1416,6 +1436,7 @@ class MobileVault extends VaultDriver {
         if (_repository != repo || _inboxChanges != capturedChanges) return;
         if (cached != null) {
           _showInbox(cached);
+          _restoringInbox = false;
           notifyListeners();
           if (repo.inboxCacheFresh) return;
         }
@@ -1441,6 +1462,7 @@ class MobileVault extends VaultDriver {
       }
     } finally {
       if (_repository == repo) {
+        if (restore) _restoringInbox = false;
         final refreshAgain =
             _inboxRefreshQueued || _inboxChanges != capturedChanges;
         _inboxRefreshQueued = false;
