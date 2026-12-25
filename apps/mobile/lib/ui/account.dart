@@ -32,6 +32,7 @@ class _AccountGateState extends State<AccountGate> {
   late bool _withUsername = _withInvite || !driver.supportsPasskeys;
   bool _busy = false, _saved = false, _restoreFailed = false;
   bool _showPassphraseSync = false;
+  bool _usePassphrase = false;
   String? _recovery, _error;
 
   VaultDriver get driver => widget.driver;
@@ -209,6 +210,7 @@ class _AccountGateState extends State<AccountGate> {
     final p = Palette(context);
     final stage = widget.stage;
     final locked = stage == VaultStage.locked;
+    final useScreenLock = locked && driver.screenLockEnabled && !_usePassphrase;
     final setup = stage == VaultStage.setup;
     final starting = stage == VaultStage.starting;
     final title = switch (stage) {
@@ -261,6 +263,8 @@ class _AccountGateState extends State<AccountGate> {
                     _recovery == null
                         ? 'Choose a unique vault passphrase with at least 16 characters. Keep it separate from your account password.'
                         : 'Write this key down and store it somewhere safe. You need both account access and this key to recover a forgotten passphrase.',
+                  VaultStage.locked when useScreenLock =>
+                    'Use this device’s screen lock to open your vault.',
                   _ => 'Enter your vault passphrase to decrypt your documents on this device.',
                 }, style: TextStyle(color: p.secondary, fontSize: 16)),
                 const SizedBox(height: 25),
@@ -282,7 +286,12 @@ class _AccountGateState extends State<AccountGate> {
                   ],
                 if (stage == VaultStage.signedOut)
                   ..._signInControls(context, p),
-                if (locked || (setup && _recovery == null)) ...[
+                if (useScreenLock)
+                  CupertinoButton.filled(
+                    onPressed: _busy ? null : () => run(driver.unlockScreenLock),
+                    child: const Text('Unlock with device screen lock'),
+                  ),
+                if ((locked && !useScreenLock) || (setup && _recovery == null)) ...[
                   secretField(context, _password, 'Vault passphrase'),
                   if (setup) ...[
                     const SizedBox(height: 9),
@@ -333,8 +342,15 @@ class _AccountGateState extends State<AccountGate> {
                     CupertinoButton(
                       onPressed: _busy
                           ? null
-                          : () => run(driver.unlockScreenLock),
-                      child: const Text('Unlock with device screen lock'),
+                          : () => setState(() {
+                              _usePassphrase = !_usePassphrase;
+                              _error = null;
+                              _showPassphraseSync = false;
+                              _password.clear();
+                            }),
+                      child: Text(useScreenLock
+                          ? 'Use vault passphrase'
+                          : 'Use device screen lock'),
                     ),
                   CupertinoButton(
                     onPressed: _busy

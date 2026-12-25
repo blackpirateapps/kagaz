@@ -246,6 +246,18 @@ class _PreviewVault extends _SyntheticVault {
   Future<void> discardPreview(VaultPreview preview) async {}
 }
 
+class _ScreenLockVault extends _SyntheticVault {
+  @override
+  bool get screenLockEnabled => true;
+  bool cancel = true;
+
+  @override
+  Future<void> unlockScreenLock() async {
+    if (cancel) throw const VaultException('Verification cancelled.');
+    await unlock('');
+  }
+}
+
 class _RecoveryVault extends _SyntheticVault {
   static const replacement = 'KG1-SYNTHETIC-RECOVERY-KEY';
   int activations = 0;
@@ -786,6 +798,24 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Unlock Vault'), findsOneWidget);
     expect(find.text('Aadhaar Card'), findsNothing);
+  });
+
+  testWidgets('device screen lock is primary and passphrase remains available', (
+    tester,
+  ) async {
+    final vault = _ScreenLockVault()..stage = VaultStage.locked;
+    await _show(tester, vault);
+    expect(find.byType(CupertinoTextField), findsNothing);
+    await _tapText(tester, 'Unlock with device screen lock');
+    expect(find.text('Verification cancelled.'), findsOneWidget);
+    expect(find.byType(CupertinoTextField), findsNothing);
+    await _tapText(tester, 'Use vault passphrase');
+    expect(find.byType(CupertinoTextField), findsOneWidget);
+    await _tapText(tester, 'Use device screen lock');
+    expect(find.byType(CupertinoTextField), findsNothing);
+    vault.cancel = false;
+    await _tapText(tester, 'Unlock with device screen lock');
+    expect(vault.stage, VaultStage.open);
   });
 
   testWidgets('attachment types filter immediately and hide for one type', (
