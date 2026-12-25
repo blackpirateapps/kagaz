@@ -248,12 +248,33 @@ class _PreviewVault extends _SyntheticVault {
 
 class _ScreenLockVault extends _SyntheticVault {
   @override
-  bool get screenLockEnabled => true;
+  bool screenLockEnabled = true;
   bool cancel = true;
 
   @override
   Future<void> unlockScreenLock() async {
     if (cancel) throw const VaultException('Verification cancelled.');
+    await unlock('');
+  }
+}
+
+class _AppPinVault extends _ScreenLockVault {
+  @override
+  bool get supportsAppPin => true;
+  @override
+  bool get appPinEnabled => _configuredPin != null;
+  String? _configuredPin;
+
+  @override
+  Future<void> setAppPin(String? pin, {String? passphrase}) async {
+    if (pin != null) expect(passphrase, 'Fixture vault passphrase');
+    _configuredPin = pin;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> unlockAppPin(String pin) async {
+    expect(pin, _configuredPin);
     await unlock('');
   }
 }
@@ -816,6 +837,42 @@ void main() {
     vault.cancel = false;
     await _tapText(tester, 'Unlock with device screen lock');
     expect(vault.stage, VaultStage.open);
+  });
+
+  testWidgets('set an App PIN in Settings and unlock with it', (tester) async {
+    final vault = _AppPinVault()..screenLockEnabled = false;
+    await _show(tester, vault);
+    await _tapText(tester, 'Settings');
+    await tester.ensureVisible(find.text('App PIN'));
+    await tester.pumpAndSettle();
+    await _tapText(tester, 'App PIN');
+
+    Finder field(String label) => find.byWidgetPredicate(
+      (widget) => widget is CupertinoTextField && widget.placeholder == label,
+    );
+    await tester.enterText(field('Current vault passphrase'), 'Fixture vault passphrase');
+    await tester.enterText(field('New App PIN'), '194608');
+    await tester.enterText(field('Confirm App PIN'), '194687');
+    await _tapText(tester, 'Save PIN');
+    expect(find.text('The two PINs do not match.'), findsOneWidget);
+    await tester.enterText(field('Confirm App PIN'), '194608');
+    await _tapText(tester, 'Save PIN');
+    expect(vault.appPinEnabled, isTrue);
+
+    vault.lock();
+    await tester.pumpAndSettle();
+    expect(field('App PIN'), findsOneWidget);
+    expect(field('Vault passphrase'), findsNothing);
+    await tester.enterText(field('App PIN'), '194608');
+    await _tapText(tester, 'Unlock with App PIN');
+    expect(vault.stage, VaultStage.open);
+
+    vault.screenLockEnabled = true;
+    vault.lock();
+    await tester.pumpAndSettle();
+    expect(find.text('Unlock with device screen lock'), findsOneWidget);
+    await _tapText(tester, 'Use App PIN');
+    expect(field('App PIN'), findsOneWidget);
   });
 
   testWidgets('attachment types filter immediately and hide for one type', (

@@ -67,6 +67,11 @@ class DeviceServices {
   Future<void> setVaultState(String? value) => value == null
       ? _storage.delete(key: 'vault-state-v1')
       : _storage.write(key: 'vault-state-v1', value: value);
+  Future<String?> appPinState(String scope) =>
+      _storage.read(key: 'app-pin.$scope');
+  Future<void> setAppPinState(String scope, String? value) => value == null
+      ? _storage.delete(key: 'app-pin.$scope')
+      : _storage.write(key: 'app-pin.$scope', value: value);
   Future<String?> cachedKey(String account) => supportsDeviceUnlock
       ? _biometricStorage.read(key: 'vault.$account')
       : Future.value();

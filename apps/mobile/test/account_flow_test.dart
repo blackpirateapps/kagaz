@@ -44,6 +44,9 @@ class _AccountDevice extends DeviceServices {
   Future<bool> cacheEnabled(String account) async => false;
 
   @override
+  Future<String?> appPinState(String scope) async => null;
+
+  @override
   Future<Json> usePasskey(Json options, {required bool register}) async {
     expect(register, isTrue);
     return {'id': 'fixture-passkey'};

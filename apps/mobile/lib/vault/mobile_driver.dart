@@ -32,6 +32,8 @@ class MobileVault extends VaultDriver {
 
   String? _account;
   PasswordEnvelope? _cachedPassword;
+  Future<void>? _pinRequest;
+  bool _appPinEnabled = false;
   Future<void>? _documentRequest;
   bool _forceDocumentSync = false;
   bool _restoringDocuments = false, _restoringInbox = false;
@@ -124,6 +126,10 @@ class MobileVault extends VaultDriver {
   bool get screenLockAvailable => _screenLockAvailable;
   @override
   bool get screenLockEnabled => _screenLockEnabled;
+  @override
+  bool get supportsAppPin => true;
+  @override
+  bool get appPinEnabled => _appPinEnabled;
   @override
   bool get supportsScreenshotSetting => Platform.isAndroid;
   @override
@@ -317,6 +323,14 @@ class MobileVault extends VaultDriver {
   Future<void> _showAccount({required bool initialized}) async {
     _biometric = await device.cacheEnabled(_owner);
     _screenLockEnabled = await device.screenLockEnabled(_owner);
+    if (initialized) {
+      final scope = _pinScope;
+      try {
+        _appPinEnabled = scope != null && await device.appPinState(scope) != null;
+      } on Exception {
+        _appPinEnabled = false;
+      }
+    }
     _stage = initialized ? VaultStage.locked : VaultStage.setup;
     notifyListeners();
     if (supportsAutoImport) unawaited(_activateAutoImport());
@@ -443,13 +457,7 @@ class MobileVault extends VaultDriver {
   Future<void> unlock(String password) async {
     final generation = _generation;
     final owner = _owner;
-    final envelope = _cachedPassword;
-    if (envelope == null) {
-      throw const VaultException(
-        'Sync your vault passphrase once to enable offline unlock.',
-        code: 'passphrase_sync_needed',
-      );
-    }
+    final envelope = _localPassword;
     final key = await _guard(
       () => crypto.unlockPassword(password, envelope, CryptoContext(owner)),
     );
@@ -461,6 +469,127 @@ class MobileVault extends VaultDriver {
     }
     _unlock(owner, key);
   }
+
+  PasswordEnvelope get _localPassword => _cachedPassword ??
+      (throw const VaultException(
+        'Sync your vault passphrase once to enable offline unlock.',
+        code: 'passphrase_sync_needed',
+      ));
+
+  String? get _pinScope {
+    final owner = _account;
+    final token = api.token;
+    if (owner == null || token == null) return null;
+    return encodeBytes(crypto.sodium.crypto.genericHash(
+      message: CryptoContext(owner).aad('app-pin-v1', [api.origin, _sessionBinding(token)]),
+    ));
+  }
+
+  Future<void> _withPinOperation(Future<void> Function() operation) async {
+    if (_pinRequest != null) {
+      throw const VaultException('An App PIN operation is already in progress.');
+    }
+    final request = _guard(operation);
+    _pinRequest = request;
+    try {
+      await request;
+    } finally {
+      _pinRequest = null;
+    }
+  }
+
+  @override
+  Future<void> setAppPin(String? pin, {String? passphrase}) =>
+      _withPinOperation(() async {
+        final repo = _open;
+        final scope = _pinScope;
+        if (scope == null) throw const VaultException('Sign in to set an App PIN.');
+        String? state;
+        if (pin != null) {
+          if (!validAppPin(pin)) {
+            throw const VaultException('Choose a PIN with 6 to 12 digits.');
+          }
+          if (passphrase == null || passphrase.isEmpty) {
+            throw const VaultException('Enter your vault passphrase.');
+          }
+          final verified = await crypto.unlockPassword(
+            passphrase, _localPassword, _context,
+          );
+          try {
+            repo.checkOpen();
+            final secret = crypto.id(32);
+            final envelope = await crypto.passwordEnvelope(
+              '$pin:$secret', verified, CryptoContext(_owner, scope, 'app-pin'), 1,
+            );
+            state = jsonEncode({
+              'secret': secret,
+              'envelope': envelope.toJson(),
+              'attempts': 0,
+            });
+          } finally {
+            verified.dispose();
+          }
+        }
+        repo.checkOpen();
+        await device.setAppPinState(scope, state);
+        if (_pinScope != scope || _disposed) return;
+        _appPinEnabled = pin != null;
+        notifyListeners();
+      });
+
+  static const _maxPinAttempts = 5;
+  static const _pinLocked = VaultException(
+    'Too many incorrect PIN attempts. Unlock another way and set a new App PIN in Settings.',
+    code: 'pin_locked',
+  );
+
+  @override
+  Future<void> unlockAppPin(String pin) => _withPinOperation(() async {
+    if (!validAppPin(pin)) {
+      throw const VaultException('Enter your 6- to 12-digit App PIN.');
+    }
+    final scope = _pinScope;
+    if (scope == null || !_appPinEnabled || _stage != VaultStage.locked) {
+      throw const VaultException('App PIN unlock is unavailable.');
+    }
+    final owner = _owner;
+    final generation = _generation;
+    final stored = await device.appPinState(scope);
+    _active(generation);
+    if (stored == null) {
+      _appPinEnabled = false;
+      notifyListeners();
+      throw const VaultException('Unlock another way and set up App PIN again.');
+    }
+    final data = jsonDecode(stored) as Json;
+    final attempts = data['attempts'] as int;
+    if (attempts < 0 || attempts >= _maxPinAttempts) throw _pinLocked;
+    final secret = data['secret'] as String;
+    final envelope = PasswordEnvelope.fromJson(data['envelope'] as Json);
+
+    // Charge the attempt before verification so quitting cannot reset it.
+    data['attempts'] = attempts + 1;
+    await device.setAppPinState(scope, jsonEncode(data));
+    _active(generation);
+    SecureKey? key;
+    try {
+      key = await crypto.unlockPassword(
+        '$pin:$secret', envelope, CryptoContext(owner, scope, 'app-pin'),
+      );
+      _active(generation);
+      data['attempts'] = 0;
+      await device.setAppPinState(scope, jsonEncode(data));
+      _active(generation);
+      _unlock(owner, key);
+      key = null;
+    } on VaultException catch (error) {
+      if (error.code != 'wrong_password') rethrow;
+      if (attempts + 1 >= _maxPinAttempts) throw _pinLocked;
+      throw const VaultException('The App PIN is incorrect.', code: 'wrong_pin');
+    } finally {
+      key?.dispose();
+    }
+  });
 
   @override
   Future<void> unlockBiometric() async {
@@ -875,10 +1004,12 @@ class MobileVault extends VaultDriver {
 
   Future<void> _expireSession() async {
     final owner = _account;
+    final pinScope = _pinScope;
     lock(restartSetup: false);
     api.token = null;
     _account = null;
     _cachedPassword = null;
+    _appPinEnabled = false;
     _biometric = false;
     final clearScreenLock = _screenLockEnabled;
     _screenLockEnabled = false;
@@ -889,6 +1020,14 @@ class MobileVault extends VaultDriver {
       await device.setVaultState(null);
     } on Exception {
       // The cleared session prevents reuse of the saved account state.
+    }
+    if (pinScope != null) {
+      try {
+        await _pinRequest?.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+        await device.setAppPinState(pinScope, null);
+      } on Exception {
+        // A new session uses a different protected storage entry.
+      }
     }
     if (owner != null) {
       if (clearScreenLock) {

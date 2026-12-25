@@ -12,6 +12,11 @@ enum Appearance { system, light, dark }
 
 typedef AccountPasswordPrompt = Future<String?> Function();
 
+const appPinLength = 12;
+
+bool validAppPin(String pin) =>
+    RegExp(r'^[0-9]{6,12}$').stringMatch(pin) == pin;
+
 class SelectedAttachment {
   const SelectedAttachment(
     this.name,
@@ -113,6 +118,8 @@ abstract class VaultDriver extends ChangeNotifier {
   bool get supportsShareSheet => true;
   bool get screenLockAvailable => false;
   bool get screenLockEnabled => false;
+  bool get supportsAppPin => false;
+  bool get appPinEnabled => false;
   bool get supportsScreenshotSetting => false;
   bool get screenshotsAllowed => false;
 
@@ -138,6 +145,10 @@ abstract class VaultDriver extends ChangeNotifier {
       throw const VaultException('Device screen lock is unavailable.');
   Future<void> setScreenLock(bool enabled) async =>
       throw const VaultException('Device screen lock is unavailable.');
+  Future<void> unlockAppPin(String pin) async =>
+      throw const VaultException('App PIN unlock is unavailable.');
+  Future<void> setAppPin(String? pin, {String? passphrase}) async =>
+      throw const VaultException('App PIN unlock is unavailable.');
   Future<void> replacePassword(
     String newPassword, {
     String? oldPassword,

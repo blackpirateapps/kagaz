@@ -103,6 +103,7 @@ class _CacheDevice extends DeviceServices {
   final Directory directory;
   String? _session = 'fixture-session';
   String? _vaultState;
+  final pinStates = <String, String>{};
 
   @override
   Future<String?> session() async => _session;
@@ -112,6 +113,16 @@ class _CacheDevice extends DeviceServices {
   Future<String?> vaultState() async => _vaultState;
   @override
   Future<void> setVaultState(String? value) async => _vaultState = value;
+  @override
+  Future<String?> appPinState(String scope) async => pinStates[scope];
+  @override
+  Future<void> setAppPinState(String scope, String? value) async {
+    if (value == null) {
+      pinStates.remove(scope);
+    } else {
+      pinStates[scope] = value;
+    }
+  }
   @override
   Future<Directory> storage() async => directory;
   @override
@@ -221,6 +232,71 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late VaultCrypto crypto;
   setUpAll(() async => crypto = VaultCrypto(await SodiumSumoInit.init()));
+
+  test('App PIN unlocks offline and persists its attempt limit across restarts', () async {
+    final directory = await Directory.systemTemp.createTemp('kagaz-app-pin');
+    addTearDown(() => directory.delete(recursive: true));
+    final device = _CacheDevice(directory);
+    final account = crypto.id(32);
+    final key = crypto.key();
+    addTearDown(key.dispose);
+    const passphrase = 'Synthetic App PIN passphrase';
+    const pin = '482706';
+    final envelope = await crypto.passwordEnvelope(
+      passphrase, key, CryptoContext(account), 1,
+    );
+    final api = _CacheApi({
+      'account': account,
+      'initialized': true,
+      'password': envelope.toJson(),
+      'recovery': 'fixture-ciphertext',
+      'revision': 1,
+    });
+    final vault = MobileVault(api, device, crypto);
+    await vault.start();
+    await vault.unlock(passphrase);
+    await _waitForLists(vault);
+    api.offline = true;
+    await expectLater(vault.setAppPin(pin, passphrase: 'wrong'),
+        throwsA(isA<VaultException>()));
+    expect(device.pinStates, isEmpty);
+    await vault.setAppPin(pin, passphrase: passphrase);
+    expect(vault.appPinEnabled, isTrue);
+    expect((jsonDecode(device.pinStates.values.single) as Json)['pin'], isNull);
+    vault.dispose();
+
+    final restarted = MobileVault(api, device, crypto);
+    await restarted.start();
+    expect(restarted.appPinEnabled, isTrue);
+    await restarted.unlockAppPin(pin);
+    await _waitForLists(restarted);
+    expect(restarted.stage, VaultStage.open);
+    expect(api.vaultReads, 1);
+    restarted.lock();
+    for (var attempt = 0; attempt < 4; attempt++) {
+      await expectLater(restarted.unlockAppPin('105382'),
+          throwsA(isA<VaultException>().having((e) => e.code, 'code', 'wrong_pin')));
+    }
+    restarted.dispose();
+
+    final locked = MobileVault(api, device, crypto);
+    addTearDown(locked.dispose);
+    await locked.start();
+    final pinLocked = isA<VaultException>()
+        .having((e) => e.code, 'code', 'pin_locked');
+    await expectLater(locked.unlockAppPin('105382'), throwsA(pinLocked));
+    await expectLater(locked.unlockAppPin(pin), throwsA(pinLocked));
+    expect(locked.stage, VaultStage.locked);
+    await locked.unlock(passphrase);
+    await _waitForLists(locked);
+    await locked.setAppPin(null);
+    expect(locked.appPinEnabled, isFalse);
+    expect(device.pinStates, isEmpty);
+    await locked.setAppPin('917624', passphrase: passphrase);
+    api.offline = false;
+    await locked.signOut();
+    expect(device.pinStates, isEmpty);
+  });
 
   test('device screen lock works without biometrics and clears on sign-out', () async {
     final directory = await Directory.systemTemp.createTemp('kagaz-screen-lock');

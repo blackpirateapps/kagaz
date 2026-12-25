@@ -1,4 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/services.dart';
 
 import '../vault/driver.dart';
 import '../vault/models.dart';
@@ -6,6 +7,8 @@ import '../vault/invitation.dart';
 import '../vault/platform.dart';
 import 'design.dart';
 import 'screen_history.dart';
+
+enum _UnlockMethod { device, pin, passphrase }
 
 class AccountGate extends StatefulWidget {
   const AccountGate({
@@ -27,12 +30,13 @@ class _AccountGateState extends State<AccountGate> {
   final _accountPassword = TextEditingController();
   final _accountConfirmation = TextEditingController();
   final _password = TextEditingController();
+  final _pin = TextEditingController();
   final _confirmation = TextEditingController();
   late bool _withInvite = widget.invite != null;
   late bool _withUsername = _withInvite || !driver.supportsPasskeys;
   bool _busy = false, _saved = false, _restoreFailed = false;
   bool _showPassphraseSync = false;
-  bool _usePassphrase = false;
+  _UnlockMethod? _chosenUnlock;
   String? _recovery, _error;
 
   VaultDriver get driver => widget.driver;
@@ -44,9 +48,24 @@ class _AccountGateState extends State<AccountGate> {
     _accountPassword.dispose();
     _accountConfirmation.dispose();
     _password.dispose();
+    _pin.dispose();
     _confirmation.dispose();
     super.dispose();
   }
+
+  void _chooseUnlock(_UnlockMethod method) => setState(() {
+    _chosenUnlock = method;
+    _error = null;
+    _showPassphraseSync = false;
+    _password.clear();
+    _pin.clear();
+  });
+
+  Future<void> _submitAppPin() => run(() {
+    final pin = _pin.text;
+    _pin.clear();
+    return driver.unlockAppPin(pin);
+  });
 
   Future<void> run(Future<void> Function() operation) async {
     if (_busy) return;
@@ -210,7 +229,13 @@ class _AccountGateState extends State<AccountGate> {
     final p = Palette(context);
     final stage = widget.stage;
     final locked = stage == VaultStage.locked;
-    final useScreenLock = locked && driver.screenLockEnabled && !_usePassphrase;
+    final unlock = _chosenUnlock ?? (driver.screenLockEnabled
+        ? _UnlockMethod.device
+        : driver.appPinEnabled
+        ? _UnlockMethod.pin
+        : _UnlockMethod.passphrase);
+    final useScreenLock = locked && unlock == _UnlockMethod.device;
+    final usePin = locked && unlock == _UnlockMethod.pin;
     final setup = stage == VaultStage.setup;
     final starting = stage == VaultStage.starting;
     final title = switch (stage) {
@@ -265,6 +290,8 @@ class _AccountGateState extends State<AccountGate> {
                         : 'Write this key down and store it somewhere safe. You need both account access and this key to recover a forgotten passphrase.',
                   VaultStage.locked when useScreenLock =>
                     'Use this device’s screen lock to open your vault.',
+                  VaultStage.locked when usePin =>
+                    'Enter your App PIN to open your vault.',
                   _ => 'Enter your vault passphrase to decrypt your documents on this device.',
                 }, style: TextStyle(color: p.secondary, fontSize: 16)),
                 const SizedBox(height: 25),
@@ -291,7 +318,19 @@ class _AccountGateState extends State<AccountGate> {
                     onPressed: _busy ? null : () => run(driver.unlockScreenLock),
                     child: const Text('Unlock with device screen lock'),
                   ),
-                if ((locked && !useScreenLock) || (setup && _recovery == null)) ...[
+                if (usePin) ...[
+                  secretField(
+                    context, _pin, 'App PIN', numeric: true,
+                    onSubmitted: _busy ? null : _submitAppPin,
+                  ),
+                  const SizedBox(height: 13),
+                  CupertinoButton.filled(
+                    onPressed: _busy ? null : _submitAppPin,
+                    child: const Text('Unlock with App PIN'),
+                  ),
+                ],
+                if ((locked && unlock == _UnlockMethod.passphrase) ||
+                    (setup && _recovery == null)) ...[
                   secretField(context, _password, 'Vault passphrase'),
                   if (setup) ...[
                     const SizedBox(height: 9),
@@ -338,19 +377,22 @@ class _AccountGateState extends State<AccountGate> {
                           : () => run(driver.unlockBiometric),
                       child: const Text('Unlock with biometrics'),
                     ),
-                  if (driver.screenLockEnabled)
+                  if (driver.screenLockEnabled && !useScreenLock)
                     CupertinoButton(
                       onPressed: _busy
                           ? null
-                          : () => setState(() {
-                              _usePassphrase = !_usePassphrase;
-                              _error = null;
-                              _showPassphraseSync = false;
-                              _password.clear();
-                            }),
-                      child: Text(useScreenLock
-                          ? 'Use vault passphrase'
-                          : 'Use device screen lock'),
+                          : () => _chooseUnlock(_UnlockMethod.device),
+                      child: const Text('Use device screen lock'),
+                    ),
+                  if (driver.appPinEnabled && !usePin)
+                    CupertinoButton(
+                      onPressed: _busy ? null : () => _chooseUnlock(_UnlockMethod.pin),
+                      child: const Text('Use App PIN'),
+                    ),
+                  if (useScreenLock || usePin)
+                    CupertinoButton(
+                      onPressed: _busy ? null : () => _chooseUnlock(_UnlockMethod.passphrase),
+                      child: const Text('Use vault passphrase'),
                     ),
                   CupertinoButton(
                     onPressed: _busy
@@ -405,6 +447,7 @@ Widget secretField(
   TextEditingController controller,
   String label, {
   bool obscure = true,
+  bool numeric = false,
   VoidCallback? onSubmitted,
 }) {
   final p = Palette(context);
@@ -416,6 +459,13 @@ Widget secretField(
       placeholderStyle: TextStyle(color: p.secondary),
       onSubmitted: onSubmitted == null ? null : (_) => onSubmitted(),
       obscureText: obscure,
+      keyboardType: numeric ? TextInputType.number : null,
+      inputFormatters: numeric
+          ? [
+              FilteringTextInputFormatter.digitsOnly,
+              LengthLimitingTextInputFormatter(appPinLength),
+            ]
+          : null,
       enableSuggestions: false,
       autocorrect: false,
       enableIMEPersonalizedLearning: false,
@@ -621,10 +671,28 @@ class _SettingsState extends State<Settings> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (driver.supportsDeviceUnlock ||
+                          driver.supportsAppPin ||
                           driver.supportsScreenshotSetting)
                         _SettingsGroup(
                           title: 'Device Privacy',
                           children: [
+                            if (driver.supportsAppPin)
+                              VaultRow(
+                                title: 'App PIN',
+                                subtitle: driver.appPinEnabled
+                                    ? 'Change or remove the PIN on this device'
+                                    : 'Set a PIN to unlock Kagaz on this device',
+                                leading: const IconTile(
+                                  CupertinoIcons.lock,
+                                  TileTone.green,
+                                  size: 32,
+                                ),
+                                onTap: () => Navigator.of(context).push(
+                                  CupertinoPageRoute<void>(
+                                    builder: (_) => _AppPinSettings(driver),
+                                  ),
+                                ),
+                              ),
                             if (driver.supportsDeviceUnlock) ...[
                               MergeSemantics(
                                 child: VaultRow(
@@ -1106,6 +1174,105 @@ class _AccountPasswordDialogState extends State<_AccountPasswordDialog> {
       ),
     ],
   );
+}
+
+class _AppPinSettings extends StatefulWidget {
+  const _AppPinSettings(this.driver);
+  final VaultDriver driver;
+
+  @override
+  State<_AppPinSettings> createState() => _AppPinSettingsState();
+}
+
+class _AppPinSettingsState extends State<_AppPinSettings> {
+  final _passphrase = TextEditingController();
+  final _pin = TextEditingController();
+  final _confirmation = TextEditingController();
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _passphrase.dispose();
+    _pin.dispose();
+    _confirmation.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save({bool remove = false}) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      if (remove) {
+        await widget.driver.setAppPin(null);
+      } else {
+        final pin = _pin.text;
+        if (pin != _confirmation.text) {
+          throw const VaultException('The two PINs do not match.');
+        }
+        await widget.driver.setAppPin(pin, passphrase: _passphrase.text);
+      }
+      if (mounted) Navigator.pop(context);
+    } on VaultException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context);
+    final enabled = widget.driver.appPinEnabled;
+    return CupertinoPageScaffold(
+      backgroundColor: p.canvas,
+      navigationBar: CupertinoNavigationBar(
+        middle: Text(enabled ? 'Change App PIN' : 'Set App PIN'),
+      ),
+      child: SafeArea(
+        child: ReadableWidth(
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            children: [
+              Text(
+                'Choose 6 to 12 digits to unlock Kagaz on this device.',
+                style: TextStyle(color: p.secondary, fontSize: 15),
+              ),
+              const SizedBox(height: 16),
+              secretField(context, _passphrase, 'Current vault passphrase'),
+              const SizedBox(height: 10),
+              secretField(context, _pin, 'New App PIN', numeric: true),
+              const SizedBox(height: 10),
+              secretField(
+                context, _confirmation, 'Confirm App PIN', numeric: true,
+                onSubmitted: _busy ? null : _save,
+              ),
+              const SizedBox(height: 13),
+              if (_error case final error?) ErrorText(error),
+              CupertinoButton.filled(
+                onPressed: _busy ? null : _save,
+                child: const Text('Save PIN'),
+              ),
+              if (enabled)
+                CupertinoButton(
+                  onPressed: _busy ? null : () => _save(remove: true),
+                  child: Text('Remove PIN', style: TextStyle(color: p.danger)),
+                ),
+              if (_busy)
+                const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: CupertinoActivityIndicator(),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class ChangePassword extends StatefulWidget {

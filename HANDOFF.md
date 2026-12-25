@@ -214,3 +214,9 @@ All 47 mobile tests passed with Flutter 3.50.3. Flutter analysis reported inform
 
 - When Device Screen Lock is enabled, **Unlock with device screen lock** is the primary button. The passphrase field appears when the user chooses **Use vault passphrase**. Cancelling the system prompt leaves the lock screen ready to retry.
 - The focused Flutter widget test passed for the default button, cancelled authentication, switching to the passphrase and back, and successful device unlock. Native prompts still need signed-device verification.
+
+## Local App PIN
+
+- **Settings → Device Privacy → App PIN** sets, changes, or removes a six- to twelve-digit PIN on Android, iOS, and Linux. Setting or changing it verifies the vault passphrase locally. Device Screen Lock takes precedence when enabled. Otherwise, a configured App PIN is the default, with the vault passphrase available from the lock screen.
+- The PIN wraps the vault key using Argon2id and a random secret. The envelope, secret, and attempt counter live in protected storage under the local session. After five incorrect attempts, unlock another way and set a new PIN. Sign-out deletes the local PIN state.
+- All 62 Flutter tests passed on 3.50.3. Analysis completed with informational lints. Tests cover PIN setup, confirmation, offline restart, the persisted attempt limit, device screen lock precedence, and removal on sign-out. Live-account testing on the installed Linux bundle and native mobile verification are pending.
