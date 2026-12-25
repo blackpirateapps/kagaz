@@ -123,6 +123,8 @@ abstract class VaultDriver extends ChangeNotifier {
   Future<String> prepareSetup(String password);
   Future<void> finishSetup();
   Future<void> unlock(String password);
+  Future<void> syncPassphrase() async =>
+      throw const VaultException('Passphrase sync is unavailable.');
   Future<void> unlockBiometric();
   Future<void> setBiometric(bool enabled);
   Future<void> unlockScreenLock() async =>

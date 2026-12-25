@@ -193,3 +193,8 @@ All 47 mobile tests passed with Flutter 3.50.3. Flutter analysis reported inform
 - In **Attachments**, choose **Select Files**, tap the files, then choose **Move to Section**. Pick a section, choose **Unfiled**, or create a section as part of the move. On desktop, drag a file by its handle to a section heading or to a destination in the drop bar. Dragging a selected file moves the selection.
 - A move saves the changed assignments in one revision-checked update. **Undo** restores the affected files and removes a section created by the move if it is still empty. Undo preserves unrelated assignments and checks that the affected files still belong to the destination.
 - All 59 Flutter tests passed on 3.50.3. Focused tests cover a failed save and retry, scoped Undo, section creation at 320 × 600 with 2× text, and desktop pointer drag of multiple files. Reviewed phone and desktop screenshots with synthetic data. Signed Android and installed Linux acceptance with an unlocked test vault remain to be checked.
+
+## Local vault authentication
+
+- Passphrase unlock uses the envelope saved in protected storage. Biometric and device screen lock use their saved device keys. Unlock makes no service request and keeps the existing Argon2id settings. If another device just changed the passphrase, **Sync passphrase and retry** fetches the latest envelope when requested.
+- Seven focused Flutter tests passed, including password and device screen lock after an offline restart with no vault API calls. Native device authentication still needs a signed-device check.

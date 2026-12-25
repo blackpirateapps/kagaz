@@ -278,6 +278,7 @@ class MobileVault extends VaultDriver {
     final token = api.token;
     final account = _account;
     if (token == null || account == null) return;
+    if ((_cachedPassword?.revision ?? 0) > envelope.revision) return;
     _cachedPassword = envelope;
     try {
       await device.setVaultState(
@@ -306,11 +307,11 @@ class MobileVault extends VaultDriver {
   }
 
   Future<void> _showAccount({required bool initialized}) async {
-    if (supportsAutoImport) await _activateAutoImport();
     _biometric = await device.cacheEnabled(_owner);
     _screenLockEnabled = await device.screenLockEnabled(_owner);
     _stage = initialized ? VaultStage.locked : VaultStage.setup;
     notifyListeners();
+    if (supportsAutoImport) unawaited(_activateAutoImport());
   }
 
   Future<Json> _passkey(
@@ -434,7 +435,13 @@ class MobileVault extends VaultDriver {
   Future<void> unlock(String password) async {
     final generation = _generation;
     final owner = _owner;
-    final envelope = await _passwordForUnlock();
+    final envelope = _cachedPassword;
+    if (envelope == null) {
+      throw const VaultException(
+        'Sync your vault passphrase once to enable offline unlock.',
+        code: 'passphrase_sync_needed',
+      );
+    }
     final key = await _guard(
       () => crypto.unlockPassword(password, envelope, CryptoContext(owner)),
     );
@@ -452,7 +459,6 @@ class MobileVault extends VaultDriver {
     final generation = _generation;
     final owner = _owner;
     try {
-      await _passwordForUnlock();
       final stored = await _platform(() => device.cachedKey(owner));
       if (stored == null)
         throw const VaultException(
@@ -509,7 +515,6 @@ class MobileVault extends VaultDriver {
       if (!_screenLockEnabled) {
         throw const VaultException('Enable Device Screen Lock in Settings first.');
       }
-      await _passwordForUnlock();
       await _platform(() async {
         stored = await device.screenLockKey(owner);
       });
@@ -560,22 +565,19 @@ class MobileVault extends VaultDriver {
     }
   }
 
-  Future<PasswordEnvelope> _passwordForUnlock() async {
-    try {
-      return (await _getEnvelope()).$1;
-    } on VaultException catch (error) {
-      final cached = _cachedPassword;
-      if (cached != null &&
-          (error.code == 'network' || error.code == 'service_unavailable')) {
-        return cached;
-      }
-      rethrow;
-    }
+  @override
+  Future<void> syncPassphrase() async {
+    await _getEnvelope();
   }
 
   Future<(PasswordEnvelope, String)> _getEnvelope() async => _guard(() async {
+    final owner = _owner;
+    final token = api.token;
     final data = await api.json('GET', 'vault');
-    if (data['initialized'] != true || data['account'] != _owner) {
+    if (data['initialized'] != true ||
+        data['account'] != owner ||
+        _account != owner ||
+        api.token != token) {
       throw const VaultException(
         'The account vault is not ready. Sign in again.',
       );

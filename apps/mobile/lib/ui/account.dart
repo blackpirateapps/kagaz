@@ -31,6 +31,7 @@ class _AccountGateState extends State<AccountGate> {
   late bool _withInvite = widget.invite != null;
   late bool _withUsername = _withInvite || !driver.supportsPasskeys;
   bool _busy = false, _saved = false, _restoreFailed = false;
+  bool _showPassphraseSync = false;
   String? _recovery, _error;
 
   VaultDriver get driver => widget.driver;
@@ -51,6 +52,7 @@ class _AccountGateState extends State<AccountGate> {
     setState(() {
       _error = null;
       _busy = true;
+      _showPassphraseSync = false;
     });
     try {
       await operation();
@@ -59,6 +61,9 @@ class _AccountGateState extends State<AccountGate> {
         setState(() {
           _error = error.message;
           _restoreFailed = true;
+          _showPassphraseSync = widget.stage == VaultStage.locked &&
+              (error.code == 'wrong_password' ||
+                  error.code == 'passphrase_sync_needed');
         });
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -309,6 +314,14 @@ class _AccountGateState extends State<AccountGate> {
                   ),
                 ],
                 if (locked) ...[
+                  if (_showPassphraseSync)
+                    CupertinoButton(
+                      onPressed: _busy ? null : () => run(() async {
+                        await driver.syncPassphrase();
+                        await driver.unlock(_password.text);
+                      }),
+                      child: const Text('Sync passphrase and retry'),
+                    ),
                   if (driver.biometricEnabled)
                     CupertinoButton(
                       onPressed: _busy

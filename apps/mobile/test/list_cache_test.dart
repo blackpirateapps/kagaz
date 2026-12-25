@@ -25,7 +25,7 @@ class _CacheApi extends VaultApi {
   final downloads = <String, Uint8List>{};
   int downloadReads = 0;
   Json? importKey;
-  int listReads = 0, inboxReads = 0, keyReads = 0;
+  int listReads = 0, inboxReads = 0, keyReads = 0, vaultReads = 0;
   bool offline = false;
 
   void _checkOnline() {
@@ -52,6 +52,7 @@ class _CacheApi extends VaultApi {
 
   @override
   Future<Json> json(String method, String route, [Json? payload]) async {
+    if (route == 'vault') vaultReads++;
     _checkOnline();
     if (route == 'vault') return vault;
     if (route.startsWith('imports?')) {
@@ -261,6 +262,7 @@ void main() {
     device.dismissAuthentication = false;
     await restarted.unlockScreenLock();
     expect(restarted.stage, VaultStage.open);
+    expect(api.vaultReads, 1);
     await _waitForLists(restarted);
     api.offline = false;
     await restarted.signOut();
@@ -351,6 +353,7 @@ void main() {
         'Private fixture value',
       );
       expect(offlineApi.listReads, 0);
+      expect(offlineApi.vaultReads, 0);
 
       offlineApi.offline = false;
       offlineApi.documents.addAll(api.documents);
